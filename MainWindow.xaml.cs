@@ -45,6 +45,7 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<DictationSession> _trash = [];
     private readonly HashSet<int> _hotkeyRegistrations = [];
     private readonly ObservableCollection<string> _dictionary = [];
+    private readonly HashSet<string> _selectedSessionIds = [];
     private StackPanel? _dictionaryList;
     private SpeechRecognitionService _speechRu = new("ru");
     private SpeechRecognitionService? _speechEn;
@@ -74,6 +75,10 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _editorSaveTimer = new() { Interval = TimeSpan.FromMilliseconds(650) };
     private readonly DispatcherTimer _copyNoticeTimer = new() { Interval = TimeSpan.FromMilliseconds(1800) };
     private TextBlock? _liveTranscript;
+    private Button? _copyTranscriptButton;
+    private Button? _historySelectAllBtn;
+    private Button? _historySelectNoneBtn;
+    private Button? _historyDeleteSelectedBtn;
     private TextBlock? _recordingState;
     private TextBlock? _recordingClock;
     private TextBlock? _levelLabel;
@@ -956,8 +961,14 @@ public partial class MainWindow : Window
         transcriptPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         transcriptPanel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         transcriptPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        var transcriptHeader = new Grid { Margin = new Thickness(0, 0, 0, 12) };
-        transcriptHeader.Children.Add(new TextBlock { Text = "Расшифровка", FontSize = 15, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        var transcriptHeader = new DockPanel { Margin = new Thickness(0, 0, 0, 12), LastChildFill = true };
+        var titleBlock = new TextBlock { Text = "Расшифровка", FontSize = 15, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        transcriptHeader.Children.Add(titleBlock);
+        _copyTranscriptButton = ActionButton("Копировать", () => CopyToClipboard(_currentTranscript), compact: true, margin: new Thickness(8, 0, 0, 0));
+        _copyTranscriptButton.ToolTip = string.IsNullOrWhiteSpace(_currentTranscript) ? Loc.T("Нет текста для копирования") : Loc.T("Скопировать расшифровку в буфер обмена");
+        _copyTranscriptButton.IsEnabled = !string.IsNullOrWhiteSpace(_currentTranscript);
+        DockPanel.SetDock(_copyTranscriptButton, Dock.Right);
+        transcriptHeader.Children.Add(_copyTranscriptButton);
         var offlineBadge = new Border { Background = Brush("SoftSurface"), CornerRadius = new CornerRadius(8), Padding = new Thickness(9, 4, 9, 4), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         offlineBadge.Child = new TextBlock { Text = "Только локально", FontSize = 10, Foreground = Brush("MutedInk") };
         transcriptHeader.Children.Add(offlineBadge);
@@ -1026,17 +1037,25 @@ public partial class MainWindow : Window
         _levelLabel = new TextBlock { Text = "Ожидание сигнала", FontSize = 11, Foreground = Brush("MutedInk"), Margin = new Thickness(0, 0, 0, 14) }; panel.Children.Add(_levelLabel);
 
         panel.Children.Add(new Border { Height = 1, Background = Brush("Border"), Margin = new Thickness(0, 0, 0, 14) });
-        _recordButton = ActionButton(_isRecording ? (_isPaused ? "▶  Продолжить" : "Ⅱ  Пауза") : "●  Начать диктовку", ToggleRecording, primary: true, margin: new Thickness(0, 0, 0, 8), stretch: true);
-        _recordButton.MinHeight = 40;
-        panel.Children.Add(_recordButton);
-        _stopButton = ActionButton("■  Завершить и сохранить", () => StopRecording(), margin: new Thickness(0, 0, 0, 8), stretch: true);
-        _stopButton.MinHeight = 40;
-        panel.Children.Add(_stopButton);
-        var quickRow = new UniformGrid { Columns = 2, Margin = new Thickness(0, 0, 0, 0) };
-        var playLatest = ActionButton("▶  Прослушать", () => { var recent = _sessions.FirstOrDefault(session => session.AudioPath is not null && File.Exists(session.AudioPath)); if (recent is not null) PlayAudio(recent); else Dialogs.Info(this, "VoiceDesk Studio", "Сохранённых аудиозаписей пока нет."); }, margin: new Thickness(0, 0, 4, 0), stretch: true, compact: true);
+        var recordRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
+        _recordButton = ActionButton(_isRecording ? (_isPaused ? "▶  Продолжить" : "Ⅱ  Пауза") : "●  Начать диктовку", ToggleRecording, primary: true, compact: true);
+        _recordButton.MinHeight = 42;
+        _recordButton.Width = 170;
+        _recordButton.HorizontalContentAlignment = HorizontalAlignment.Center;
+        recordRow.Children.Add(_recordButton);
+        _stopButton = ActionButton("■  Завершить и сохранить", () => StopRecording(), compact: true);
+        _stopButton.MinHeight = 42;
+        _stopButton.Width = 170;
+        _stopButton.HorizontalContentAlignment = HorizontalAlignment.Center;
+        recordRow.Children.Add(_stopButton);
+        panel.Children.Add(recordRow);
+        var quickRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 0) };
+        var playLatest = ActionButton("▶  Прослушать", () => { var recent = _sessions.FirstOrDefault(session => session.AudioPath is not null && File.Exists(session.AudioPath)); if (recent is not null) PlayAudio(recent); else Dialogs.Info(this, "VoiceDesk Studio", "Сохранённых аудиозаписей пока нет."); }, compact: true, margin: new Thickness(0, 0, 6, 0));
         playLatest.ToolTip = "Прослушать последнюю сохранённую запись";
-        var floatingButton = ActionButton("▣  Floating", EnsureFloatingWindow, margin: new Thickness(4, 0, 0, 0), stretch: true, compact: true);
+        playLatest.MinHeight = 36;
+        var floatingButton = ActionButton("▣  Floating", EnsureFloatingWindow, compact: true, margin: new Thickness(6, 0, 0, 0));
         floatingButton.ToolTip = "Открыть плавающую панель диктовки";
+        floatingButton.MinHeight = 36;
         quickRow.Children.Add(playLatest); quickRow.Children.Add(floatingButton); panel.Children.Add(quickRow);
 
         var engineKey = _isTranscribing
@@ -1138,11 +1157,59 @@ public partial class MainWindow : Window
         DockPanel.SetDock(export, Dock.Right);
         bar.Children.Add(export);
 
-        stack.Children.Add(bar); RefreshHistory(stack, "", 0); PageHost.Content = ScrollContent(stack);
+        // ---- Bulk action bar ----
+        var bulkBar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10), Visibility = Visibility.Collapsed };
+        _historySelectAllBtn = ActionButton("Выбрать всё", () =>
+        {
+            foreach (var s in _sessions) _selectedSessionIds.Add(s.Id);
+            RefreshHistory(stack, search.Text, sort.SelectedIndex, bulkBar, _historySelectAllBtn, _historySelectNoneBtn, _historyDeleteSelectedBtn);
+        }, compact: true, margin: new Thickness(0, 0, 6, 0));
+        _historySelectNoneBtn = ActionButton("Снять выделение", () =>
+        {
+            _selectedSessionIds.Clear();
+            RefreshHistory(stack, search.Text, sort.SelectedIndex, bulkBar, _historySelectAllBtn, _historySelectNoneBtn, _historyDeleteSelectedBtn);
+        }, compact: true, margin: new Thickness(0, 0, 6, 0));
+        _historyDeleteSelectedBtn = ActionButton("Удалить выбранные", () =>
+        {
+            var toDelete = _sessions.Where(s => _selectedSessionIds.Contains(s.Id)).ToList();
+            if (toDelete.Count == 0) return;
+            if (!Dialogs.Confirm(this, "Удаление сессий", Loc.F("Переместить {0} сессий в корзину?", toDelete.Count), "В корзину", "Отмена")) return;
+            foreach (var s in toDelete)
+            {
+                _sessions.Remove(s);
+                _trash.Add(s);
+            }
+            _selectedSessionIds.Clear();
+            SaveData();
+            RefreshHistory(stack, search.Text, sort.SelectedIndex, bulkBar, _historySelectAllBtn, _historySelectNoneBtn, _historyDeleteSelectedBtn);
+        }, compact: true, margin: new Thickness(0, 0, 0, 0));
+        _historyDeleteSelectedBtn.Style = (Style)FindResource("SmallDangerButton");
+        bulkBar.Children.Add(_historySelectAllBtn);
+        bulkBar.Children.Add(_historySelectNoneBtn);
+        bulkBar.Children.Add(_historyDeleteSelectedBtn);
+        stack.Children.Add(bulkBar);
+
+        stack.Children.Add(bar); RefreshHistory(stack, "", 0, bulkBar, _historySelectAllBtn, _historySelectNoneBtn, _historyDeleteSelectedBtn); PageHost.Content = ScrollContent(stack);
         LocalizeCurrentPage();
     }
 
-    private void RefreshHistory(StackPanel stack, string query, int sortOrder = 0)
+    private void UpdateBulkBar(StackPanel bulkBar, Button selectAll, Button selectNone, Button deleteSelected)
+    {
+        bulkBar.Visibility = _selectedSessionIds.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (_selectedSessionIds.Count == _sessions.Count && _sessions.Count > 0)
+        {
+            selectAll.IsEnabled = false;
+            selectNone.IsEnabled = true;
+        }
+        else
+        {
+            selectAll.IsEnabled = true;
+            selectNone.IsEnabled = true;
+        }
+        deleteSelected.IsEnabled = _selectedSessionIds.Count > 0;
+    }
+
+    private void RefreshHistory(StackPanel stack, string query, int sortOrder = 0, StackPanel? bulkBar = null, Button? selectAll = null, Button? selectNone = null, Button? deleteSelected = null)
     {
         while (stack.Children.Count > 1) stack.Children.RemoveAt(1);
         var matches = _sessions.Where(session => session.Title.Contains(query, StringComparison.CurrentCultureIgnoreCase) || session.EditedText.Contains(query, StringComparison.CurrentCultureIgnoreCase));
@@ -1154,9 +1221,23 @@ public partial class MainWindow : Window
             _ => matches.OrderByDescending(session => session.CreatedAt)
         };
         var matchingSessions = matches.ToList();
-        if (matchingSessions.Count == 0) stack.Children.Add(EmptyState(Loc.T(query.Length == 0 ? "Пока нет сохранённых диктовок" : "Ничего не найдено"), Loc.T(query.Length == 0 ? "Начните диктовку в голосовой студии — сессия появится здесь вместе с аудио и текстом." : "Попробуйте изменить запрос или выбрать другой порядок сортировки.")));
-        else foreach (var session in matchingSessions) stack.Children.Add(SessionRow(session, true));
+        if (matchingSessions.Count == 0)
+        {
+            stack.Children.Add(EmptyState(Loc.T(query.Length == 0 ? "Пока нет сохранённых диктовок" : "Ничего не найдено"), Loc.T(query.Length == 0 ? "Начните диктовку в голосовой студии — сессия появится здесь вместе с аудио и текстом." : "Попробуйте изменить запрос или выбрать другой порядок сортировки.")));
+        }
+        else
+        {
+            foreach (var session in matchingSessions) stack.Children.Add(SessionRow(session, true));
+        }
         Loc.Apply(stack);
+        UpdateBulkBar(bulkBar, selectAll, selectNone, deleteSelected);
+    }
+
+    private void UpdateTrashBulkBar(Button emptyTrash, Button selectAll, Button selectNone, Button deleteSelected)
+    {
+        selectAll.IsEnabled = _selectedSessionIds.Count < _trash.Count && _trash.Count > 0;
+        selectNone.IsEnabled = _selectedSessionIds.Count > 0;
+        deleteSelected.IsEnabled = _selectedSessionIds.Count > 0;
     }
 
     private void ShowTrash()
@@ -1169,14 +1250,77 @@ public partial class MainWindow : Window
         }
         else
         {
+            // ---- Trash bulk actions ----
+            var trashBar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
+            var emptyTrash = ActionButton("Очистить корзину", () =>
+            {
+                if (!Dialogs.Confirm(this, "Очистить корзину", Loc.F("Удалить навсегда {0} сессий без возможности восстановления?", _trash.Count), "Очистить", "Отмена")) return;
+                foreach (var s in _trash.ToList())
+                {
+                    if (s.AudioPath is not null && File.Exists(s.AudioPath)) File.Delete(s.AudioPath);
+                }
+                _trash.Clear();
+                _selectedSessionIds.Clear();
+                SaveData();
+                ShowTrash();
+            }, compact: true, margin: new Thickness(0, 0, 6, 0));
+            emptyTrash.Style = (Style)FindResource("SmallDangerButton");
+            var selectAllTrash = ActionButton("Выбрать всё", () =>
+            {
+                foreach (var s in _trash) _selectedSessionIds.Add(s.Id);
+                ShowTrash();
+            }, compact: true, margin: new Thickness(0, 0, 6, 0));
+            var selectNoneTrash = ActionButton("Снять выделение", () =>
+            {
+                _selectedSessionIds.Clear();
+                ShowTrash();
+            }, compact: true, margin: new Thickness(0, 0, 6, 0));
+            var deleteSelectedTrash = ActionButton("Удалить выбранные навсегда", () =>
+            {
+                var toDelete = _trash.Where(s => _selectedSessionIds.Contains(s.Id)).ToList();
+                if (toDelete.Count == 0) return;
+                if (!Dialogs.Confirm(this, "Удалить навсегда", Loc.F("Удалить {0} сессий без возможности восстановления?", toDelete.Count), "Удалить", "Отмена")) return;
+                foreach (var s in toDelete)
+                {
+                    _trash.Remove(s);
+                    if (s.AudioPath is not null && File.Exists(s.AudioPath)) File.Delete(s.AudioPath);
+                }
+                _selectedSessionIds.Clear();
+                SaveData();
+                ShowTrash();
+            }, compact: true, margin: new Thickness(0, 0, 0, 0));
+            deleteSelectedTrash.Style = (Style)FindResource("SmallDangerButton");
+            trashBar.Children.Add(emptyTrash);
+            trashBar.Children.Add(selectAllTrash);
+            trashBar.Children.Add(selectNoneTrash);
+            trashBar.Children.Add(deleteSelectedTrash);
+            UpdateTrashBulkBar(emptyTrash, selectAllTrash, selectNoneTrash, deleteSelectedTrash);
+            panel.Children.Add(trashBar);
+
             panel.Children.Add(new TextBlock { Text = "Удалённые диктовки хранятся вместе с аудио, пока вы не удалите их навсегда.", FontSize = 12, Foreground = Brush("MutedInk"), Margin = new Thickness(2, 0, 0, 12), TextWrapping = TextWrapping.Wrap });
             foreach (var session in _trash.ToList())
             {
                 var actions = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
+                // Checkbox for trash multi-select
+                var selectCheck = new CheckBox
+                {
+                    IsChecked = _selectedSessionIds.Contains(session.Id),
+                    Margin = new Thickness(0, 0, 8, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                selectCheck.SetResourceReference(Control.ForegroundProperty, "MutedInk");
+                selectCheck.Click += (_, _) =>
+                {
+                    if (selectCheck.IsChecked == true) _selectedSessionIds.Add(session.Id);
+                    else _selectedSessionIds.Remove(session.Id);
+                    UpdateTrashBulkBar(emptyTrash, selectAllTrash, selectNoneTrash, deleteSelectedTrash);
+                };
+                actions.Children.Add(selectCheck);
                 actions.Children.Add(ActionButton("Восстановить", () =>
                 {
                     _trash.Remove(session);
                     _sessions.Add(session);
+                    _selectedSessionIds.Remove(session.Id);
                     SaveData();
                     ShowTrash();
                 }, primary: true, margin: new Thickness(0, 0, 6, 6), compact: true));
@@ -1185,6 +1329,7 @@ public partial class MainWindow : Window
                     if (!Dialogs.Confirm(this, "Удалить навсегда", "Текст и аудиозапись будут удалены без возможности восстановления.", "Удалить навсегда", "Отмена")) return;
                     _trash.Remove(session);
                     if (session.AudioPath is not null && File.Exists(session.AudioPath)) File.Delete(session.AudioPath);
+                    _selectedSessionIds.Remove(session.Id);
                     SaveData();
                     ShowTrash();
                 }, margin: new Thickness(0, 0, 6, 6), compact: true);
@@ -1837,6 +1982,12 @@ public partial class MainWindow : Window
         if (_levelBar is not null && !_isRecording) _levelBar.Value = 0;
         if (_levelLabel is not null && !_isRecording) _levelLabel.Text = Loc.T("Ожидание сигнала");
         _floatingWindow?.SetState(_isRecording, _isPaused, _isTranscribing);
+        if (_copyTranscriptButton is not null)
+        {
+            var hasText = !string.IsNullOrWhiteSpace(_currentTranscript);
+            _copyTranscriptButton.IsEnabled = hasText;
+            _copyTranscriptButton.ToolTip = hasText ? Loc.T("Скопировать расшифровку в буфер обмена") : Loc.T("Нет текста для копирования");
+        }
     }
 
     private void UpdateRecordingClock()
@@ -2680,6 +2831,21 @@ public partial class MainWindow : Window
         var body = SessionSummary(session);
         if (includeActions)
         {
+            // Checkbox for multi-select
+            var selectCheck = new CheckBox
+            {
+                IsChecked = _selectedSessionIds.Contains(session.Id),
+                Margin = new Thickness(0, 0, 8, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            selectCheck.SetResourceReference(Control.ForegroundProperty, "MutedInk");
+            selectCheck.Click += (_, _) =>
+            {
+                if (selectCheck.IsChecked == true) _selectedSessionIds.Add(session.Id);
+                else _selectedSessionIds.Remove(session.Id);
+            };
+            body.Children.Insert(0, selectCheck);
+
             var actions = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
             var open = ActionButton("Открыть", () => OpenSessionInEditor(session), compact: true, margin: new Thickness(0, 0, 6, 6));
             open.ToolTip = "Открыть текст сессии в редакторе";
