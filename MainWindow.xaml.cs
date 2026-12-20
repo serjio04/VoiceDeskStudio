@@ -61,6 +61,7 @@ public partial class MainWindow : Window
     private System.Windows.Forms.NotifyIcon? _trayIcon;
     private ContextMenu? _trayMenu;
     private FloatingWindow? _floatingWindow;
+    private ScrollViewer? _settingsScrollViewer;
     private bool _floatingTopmost = true;
     private double? _floatingLeft;
     private double? _floatingTop;
@@ -106,14 +107,8 @@ public partial class MainWindow : Window
     private IntPtr _foregroundEventHook;
 
     private bool _allowExit;
-    private bool _closeAnimationRunning;
-    private bool _suppressStateAnimation;
     private bool _isFullScreen;
     private WindowState _stateBeforeFullScreen;
-    private int _animationGeneration;
-    private WindowState _lastWindowState = WindowState.Normal;
-    private readonly ScaleTransform _windowScale = new(1, 1);
-    private readonly TranslateTransform _windowTranslate = new(0, 0);
 
     private readonly List<(Button Button, TextBlock Icon, TextBlock Label)> _navButtons = [];
     private readonly List<Border> _statCards = [];
@@ -519,7 +514,6 @@ public partial class MainWindow : Window
 
     private void Window_StateChanged(object? sender, EventArgs e)
     {
-        _lastWindowState = WindowState;
         if (WindowState != WindowState.Minimized) _restoreWindowState = WindowState;
     }
 
@@ -1310,6 +1304,9 @@ public partial class MainWindow : Window
 
     private void ShowSettings()
     {
+        var previousOffset = ReferenceEquals(PageHost.Content, _settingsScrollViewer)
+            ? _settingsScrollViewer?.VerticalOffset ?? 0
+            : 0;
         var panel = new StackPanel();
         panel.Children.Add(new TextBlock
         {
@@ -1320,7 +1317,6 @@ public partial class MainWindow : Window
             TextWrapping = TextWrapping.Wrap
         });
 
-        var finishHotkey = IsHotkeyRegistered(FinishHotkeyId) ? "Ctrl + Shift + Enter" : "Ctrl + Alt + Enter";
         var uiLanguagePicker = new System.Windows.Controls.ComboBox { Width = 150, ItemsSource = new[] { Loc.T("Русский"), "English" }, SelectedIndex = _language == "en" ? 1 : 0, VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(uiLanguagePicker, Loc.T("Язык интерфейса"));
         uiLanguagePicker.SelectionChanged += (_, _) =>
@@ -1353,17 +1349,23 @@ public partial class MainWindow : Window
                 _floatingTopmost = !_floatingTopmost;
                 if (_floatingWindow is not null) _floatingWindow.Topmost = _floatingTopmost;
                 SaveData();
-                ShowSettings();
             }))));
 
         panel.Children.Add(SettingsGroup("РАСШИФРОВКА",
-            ("Вставка в активное окно", "Вставлять готовый текст, только если целевое приложение осталось активным.", SwitchToggle(_autoInsert, () => { _autoInsert = !_autoInsert; SaveData(); ShowSettings(); })),
-            ("Чистый текст", "Убирать слова-паразиты из итоговой расшифровки.", SwitchToggle(_removeFillers, () => { _removeFillers = !_removeFillers; SaveData(); ShowSettings(); })),
-            ("Пунктуация", "Нормализовать пробелы перед знаками препинания.", SwitchToggle(_normalizePunctuation, () => { _normalizePunctuation = !_normalizePunctuation; SaveData(); ShowSettings(); })),
-            ("Автовоспроизведение записи", "Начинать прослушивание после расшифровки в голосовой студии.", SwitchToggle(_autoPlayLatest, () => { _autoPlayLatest = !_autoPlayLatest; SaveData(); ShowSettings(); }))));
+            ("Вставка в активное окно", "Вставлять готовый текст, только если целевое приложение осталось активным.", SwitchToggle(_autoInsert, () => { _autoInsert = !_autoInsert; SaveData(); })),
+            ("Чистый текст", "Убирать слова-паразиты из итоговой расшифровки.", SwitchToggle(_removeFillers, () => { _removeFillers = !_removeFillers; SaveData(); })),
+            ("Пунктуация", "Нормализовать пробелы перед знаками препинания.", SwitchToggle(_normalizePunctuation, () => { _normalizePunctuation = !_normalizePunctuation; SaveData(); })),
+            ("Автовоспроизведение записи", "Начинать прослушивание после расшифровки в голосовой студии.", SwitchToggle(_autoPlayLatest, () => { _autoPlayLatest = !_autoPlayLatest; SaveData(); }))));
 
-        panel.Children.Add(SettingsGroup("КЛАВИШИ И РАСПОЗНАВАНИЕ",
-            ("Глобальные клавиши", Loc.F("Ctrl + Shift + Space — запись / пауза. {0} — завершение и сохранение.", finishHotkey), ActionButton("Проверить", CheckHotkeys, margin: new Thickness(0))),
+        panel.Children.Add(SettingsGroup("ГОРЯЧИЕ КЛАВИШИ",
+            ("Ctrl + Shift + Space", "Начинает диктовку. Во время записи ставит её на паузу, при повторном нажатии продолжает.", new Border()),
+            ("Ctrl + Shift + Enter / Ctrl + Alt + Enter", "Завершает запись, запускает распознавание и сохраняет сессию. Ctrl + Alt + Enter используется, если первое сочетание занято.", new Border()),
+            ("Ctrl + Shift + F9", "Показывает плавающую панель, скрывает её или восстанавливает после сворачивания.", new Border()),
+            ("F11 / Esc", "В основном окне F11 включает или выключает полноэкранный режим. Esc выходит из него.", new Border()),
+            ("F3", "В текстовом редакторе вставляет текст из буфера обмена на место выделения.", new Border()),
+            ("Проверка сочетаний", "Проверяет, доступны ли глобальные клавиши или их уже использует другое приложение.", ActionButton("Проверить", CheckHotkeys, margin: new Thickness(0)))));
+
+        panel.Children.Add(SettingsGroup("РАСПОЗНАВАНИЕ",
             ("Распознавание речи", _speechLanguage == "en"
                 ? "Zipformer Small English · офлайн-модель sherpa-onnx, английский язык. Интернет и языковые пакеты Windows не требуются."
                 : "Vosk Small Russian · офлайн-модель sherpa-onnx, русский язык. Интернет и языковые пакеты Windows не требуются.", ActionButton("Проверить", CheckSpeechEngine, margin: new Thickness(0)))));
@@ -1372,8 +1374,17 @@ public partial class MainWindow : Window
             ("Локальные данные", _dataDirectory, ActionButton("Открыть папку", OpenDataFolder, margin: new Thickness(0))),
             ("Автосохранение", "Сессии, аудио и словарь сохраняются в профиле пользователя автоматически.", ActionButton("Открыть папку", OpenDataFolder, margin: new Thickness(0)))));
 
-        PageHost.Content = ScrollContent(panel);
+        var viewer = ScrollContent(panel);
+        _settingsScrollViewer = viewer;
+        PageHost.Content = viewer;
         LocalizeCurrentPage();
+        if (previousOffset > 0)
+        {
+            viewer.Loaded += (_, _) => viewer.Dispatcher.BeginInvoke(() =>
+            {
+                if (ReferenceEquals(PageHost.Content, viewer)) viewer.ScrollToVerticalOffset(previousOffset);
+            }, DispatcherPriority.Loaded);
+        }
     }
 
     private void ShowTrayMenuFromSettings() => ShowTrayMenu();
@@ -2462,11 +2473,18 @@ public partial class MainWindow : Window
         {
             IsChecked = isOn,
             Style = (Style)Application.Current.FindResource("SwitchToggle"),
-            VerticalAlignment = VerticalAlignment.Center,
-            ToolTip = isOn ? "Включено — нажмите, чтобы выключить" : "Выключено — нажмите, чтобы включить"
+            VerticalAlignment = VerticalAlignment.Center
         };
-        AutomationProperties.SetName(toggle, isOn ? "Включено" : "Выключено");
+        void UpdateLabel()
+        {
+            var enabled = toggle.IsChecked == true;
+            toggle.ToolTip = Loc.T(enabled ? "Включено — нажмите, чтобы выключить" : "Выключено — нажмите, чтобы включить");
+            AutomationProperties.SetName(toggle, Loc.T(enabled ? "Включено" : "Выключено"));
+        }
+        UpdateLabel();
         AutomationProperties.SetHelpText(toggle, "Переключатель");
+        toggle.Checked += (_, _) => UpdateLabel();
+        toggle.Unchecked += (_, _) => UpdateLabel();
         toggle.Click += (_, _) => toggled();
         return toggle;
     }

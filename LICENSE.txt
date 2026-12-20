@@ -3,6 +3,6 @@ Copyright (c) 2026 VoiceDesk
 All rights reserved.
 
 This source code and the VoiceDesk Studio application, including the associated
-graphics and brand assets, are provided for use with VoiceDesk Studio 1.2.
+graphics and brand assets, are provided for use with VoiceDesk Studio 1.1.
 Third-party packages are licensed under their own terms; see
 THIRD-PARTY-NOTICES.txt.

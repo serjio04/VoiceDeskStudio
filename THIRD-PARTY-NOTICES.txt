@@ -1,4 +1,4 @@
-VoiceDesk Studio 2.0 - third-party notices
+VoiceDesk Studio 1.1 - third-party notices
 
 NAudio 2.2.1
 Copyright 2020 Mark Heath.
@@ -35,5 +35,5 @@ Copyright Alpha Cephei (Vosk) - https://alphacephei.com/vosk/models
 License: Apache License 2.0
 
 VoiceDesk Studio performs speech recognition fully offline using the bundled
-Vosk Small Russian model executed by the sherpa-onnx runtime. No audio or text
+Vosk Small Russian and Zipformer Small English models via sherpa-onnx. No audio or text
 is sent over the network, and Windows Speech components are not required.

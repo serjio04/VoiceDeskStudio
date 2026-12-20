@@ -4,6 +4,15 @@ internal static class LocalizationMap
 {
     public static readonly Dictionary<string, string> English = new(StringComparer.Ordinal)
     {
+        ["ГОРЯЧИЕ КЛАВИШИ"] = "HOTKEYS",
+        ["РАСПОЗНАВАНИЕ"] = "RECOGNITION",
+        ["Начинает диктовку. Во время записи ставит её на паузу, при повторном нажатии продолжает."] = "Starts dictation. During recording, pauses it or resumes it when pressed again.",
+        ["Завершает запись, запускает распознавание и сохраняет сессию. Ctrl + Alt + Enter используется, если первое сочетание занято."] = "Finishes recording, starts recognition and saves the session. Ctrl + Alt + Enter is used when the first shortcut is occupied.",
+        ["Показывает плавающую панель, скрывает её или восстанавливает после сворачивания."] = "Shows or hides the floating panel, or restores it after minimization.",
+        ["В основном окне F11 включает или выключает полноэкранный режим. Esc выходит из него."] = "In the main window, F11 toggles fullscreen. Esc exits fullscreen.",
+        ["Проверка сочетаний"] = "Check shortcuts",
+        ["В текстовом редакторе вставляет текст из буфера обмена на место выделения."] = "In the text editor, pastes clipboard text in place of the selection.",
+        ["Проверяет, доступны ли глобальные клавиши или их уже использует другое приложение."] = "Checks whether the global shortcuts are available or used by another app.",
         ["Поверх других окон"] = "Always on top",
         ["показать / скрыть панель"] = "show / hide panel",
         ["Перетащите панель за заголовок · Ctrl + Shift + F9 — показать / скрыть"] = "Drag the title bar · Ctrl + Shift + F9 — show / hide",
