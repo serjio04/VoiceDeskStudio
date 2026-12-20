@@ -1182,7 +1182,8 @@ public partial class MainWindow : Window
 
     private void RefreshHistory(StackPanel stack, string query, int sortOrder = 0, StackPanel? bulkBar = null, Button? selectAll = null, Button? selectNone = null, Button? deleteSelected = null)
     {
-        while (stack.Children.Count > 1) stack.Children.RemoveAt(1);
+        // Remove only session rows (keep bulkBar at index 0 and bar at index 1)
+        while (stack.Children.Count > 2) stack.Children.RemoveAt(2);
         var matches = _sessions.Where(session => session.Title.Contains(query, StringComparison.CurrentCultureIgnoreCase) || session.EditedText.Contains(query, StringComparison.CurrentCultureIgnoreCase));
         matches = sortOrder switch
         {
