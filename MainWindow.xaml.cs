@@ -2469,7 +2469,7 @@ public partial class MainWindow : Window
 
     private static CheckBox SwitchToggle(bool isOn, Action toggled)
     {
-        var toggle = new CheckBox
+        var toggle = new AnimatedSwitch
         {
             IsChecked = isOn,
             Style = (Style)Application.Current.FindResource("SwitchToggle"),
