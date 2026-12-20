@@ -15,7 +15,7 @@
 
 ## Установка
 
-Откройте [страницу релиза 1.1](https://github.com/serjio04/VoiceDeskStudio/releases/tag/v1.1) и скачайте архив для Windows x64. Распакуйте его целиком и запустите `VoiceDeskStudio.exe`.
+Откройте [страницу релиза 1.1](https://github.com/serjio04/VoiceDeskStudio/releases/tag/v1.1) и скачайте `VoiceDeskStudio-Setup-1.1.0-x64.exe` и запустите установщик.
 
 Для сборки с .NET Runtime в составе отдельная установка .NET не требуется. Для записи нужен микрофон и разрешение Windows на доступ к нему.
 
