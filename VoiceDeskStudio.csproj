@@ -1,0 +1,93 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>false</UseWindowsForms>
+    <ApplicationIcon>Assets\voicedesk.ico</ApplicationIcon>
+    <AssemblyName>VoiceDeskStudio</AssemblyName>
+    <RootNamespace>VoiceDeskStudio</RootNamespace>
+    <Version>1.1.0</Version>
+    <AssemblyVersion>1.1.0.0</AssemblyVersion>
+    <FileVersion>1.1.0.0</FileVersion>
+    <Product>VoiceDesk Studio</Product>
+    <Description>Smart voice workspace for Windows</Description>
+    <Copyright>Copyright © 2026 VoiceDesk</Copyright>
+    <Authors>VoiceDesk</Authors>
+    <Company>VoiceDesk</Company>
+    <Product>VoiceDesk Studio</Product>
+    <AssemblyInformationalVersion>1.1.0</AssemblyInformationalVersion>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <NoWarn>$(NoWarn);NU1701</NoWarn>
+    <!-- Generated output folders live inside the project tree; keep them out of default item globs. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);publish\**;artifacts\**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="NAudio" Version="2.2.1" />
+    <PackageReference Include="org.k2fsa.sherpa.onnx" Version="2.0.4" />
+    <PackageReference Include="org.k2fsa.sherpa.onnx.runtime.win-x64" Version="2.0.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="Models\vosk-model-small-ru\encoder.int8.onnx">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+      <Link>Models\vosk-model-small-ru\encoder.int8.onnx</Link>
+    </Content>
+    <Content Include="Models\vosk-model-small-ru\decoder.int8.onnx">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+      <Link>Models\vosk-model-small-ru\decoder.int8.onnx</Link>
+    </Content>
+    <Content Include="Models\vosk-model-small-ru\joiner.int8.onnx">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+      <Link>Models\vosk-model-small-ru\joiner.int8.onnx</Link>
+    </Content>
+    <Content Include="Models\vosk-model-small-ru\tokens.txt">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+      <Link>Models\vosk-model-small-ru\tokens.txt</Link>
+    </Content>
+    <Content Include="Models\zipformer-small-en\encoder.int8.onnx">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+      <Link>Models\zipformer-small-en\encoder.int8.onnx</Link>
+    </Content>
+    <Content Include="Models\zipformer-small-en\decoder.int8.onnx">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+      <Link>Models\zipformer-small-en\decoder.int8.onnx</Link>
+    </Content>
+    <Content Include="Models\zipformer-small-en\joiner.int8.onnx">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+      <Link>Models\zipformer-small-en\joiner.int8.onnx</Link>
+    </Content>
+    <Content Include="Models\zipformer-small-en\tokens.txt">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+      <Link>Models\zipformer-small-en\tokens.txt</Link>
+    </Content>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\voicedesk.png" />
+    <Resource Include="Assets\voicedesk.ico" />
+  </ItemGroup>
+
+</Project>

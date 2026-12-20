@@ -1,0 +1,112 @@
+<Window x:Class="VoiceDeskStudio.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="VoiceDesk Studio" Icon="Assets/voicedesk.png" MinHeight="560" MinWidth="760" WindowStyle="SingleBorderWindow" ResizeMode="CanResize"
+        WindowStartupLocation="CenterScreen" Background="{DynamicResource WindowBackground}"
+        FontFamily="{StaticResource UiFont}" Foreground="{DynamicResource Ink}"
+        StateChanged="Window_StateChanged" Closing="Window_Closing" SizeChanged="Window_SizeChanged" PreviewKeyDown="Window_PreviewKeyDown">
+    <Window.Resources>
+        <Style x:Key="NavIcon" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="{StaticResource IconFont}" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="Width" Value="26" />
+            <Setter Property="TextAlignment" Value="Center" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+    </Window.Resources>
+    <Grid x:Name="RootGrid" RenderTransformOrigin="0.5,0.5">
+        <Grid.RowDefinitions><RowDefinition Height="0"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+        <Grid.ColumnDefinitions><ColumnDefinition x:Name="SidebarColumn" Width="248"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+
+        <!-- Sidebar -->
+        <Border x:Name="SidebarBorder" Grid.Row="1" Grid.Column="0" Background="{DynamicResource SidebarBackground}" BorderBrush="{DynamicResource Border}" BorderThickness="0,0,1,0">
+            <DockPanel x:Name="SidebarInner" Margin="16,24,14,16">
+                <StackPanel DockPanel.Dock="Top">
+                    <StackPanel x:Name="SidebarBrand" Orientation="Horizontal" Margin="6,0,0,22">
+                        <Viewbox x:Name="SidebarLogo" Width="32" Height="32" Margin="0,0,11,0">
+                            <Canvas Width="48" Height="48">
+                                <Path Data="M8,7 L24,37 L40,7" Stroke="#2563EB" StrokeThickness="6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                                <Rectangle Canvas.Left="18" Canvas.Top="17" Width="4" Height="9" RadiusX="2" RadiusY="2" Fill="#16A3A3"/>
+                                <Rectangle Canvas.Left="26" Canvas.Top="12" Width="4" Height="19" RadiusX="2" RadiusY="2" Fill="#16A3A3"/>
+                            </Canvas>
+                        </Viewbox>
+                        <StackPanel x:Name="SidebarBrandText" VerticalAlignment="Center">
+                            <TextBlock Text="VoiceDesk" FontSize="18" FontWeight="SemiBold"/>
+                            <TextBlock Text="STUDIO  ·  1.1" FontSize="9" FontWeight="SemiBold" Foreground="{DynamicResource MutedInk}" Margin="0,1,0,0"/>
+                        </StackPanel>
+                    </StackPanel>
+                    <TextBlock x:Name="SidebarWorkspaceLabel" Text="РАБОЧЕЕ ПРОСТРАНСТВО" Margin="10,0,0,8" FontSize="9" FontWeight="SemiBold" Foreground="{DynamicResource MutedInk}"/>
+                    <Button x:Name="NavHome" Style="{StaticResource NavButton}" Click="Nav_Click" Tag="Главная" AutomationProperties.Name="Главная">
+                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE80F;" Style="{StaticResource NavIcon}"/><TextBlock Text="Главная" VerticalAlignment="Center"/></StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource NavButton}" Click="Nav_Click" Tag="Голосовая студия" AutomationProperties.Name="Голосовая студия">
+                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE720;" Style="{StaticResource NavIcon}"/><TextBlock Text="Голосовая студия" VerticalAlignment="Center"/></StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource NavButton}" Click="Nav_Click" Tag="Floating Dictation" AutomationProperties.Name="Floating Dictation">
+                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE718;" Style="{StaticResource NavIcon}"/><TextBlock Text="Floating Dictation" VerticalAlignment="Center"/></StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource NavButton}" Click="Nav_Click" Tag="История диктовок" AutomationProperties.Name="История диктовок">
+                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE81C;" Style="{StaticResource NavIcon}"/><TextBlock Text="История диктовок" VerticalAlignment="Center"/></StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource NavButton}" Click="Nav_Click" Tag="Текстовый редактор" AutomationProperties.Name="Текстовый редактор">
+                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE70F;" Style="{StaticResource NavIcon}"/><TextBlock Text="Текстовый редактор" VerticalAlignment="Center"/></StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource NavButton}" Click="Nav_Click" Tag="Словарь" AutomationProperties.Name="Словарь">
+                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE82D;" Style="{StaticResource NavIcon}"/><TextBlock Text="Словарь" VerticalAlignment="Center"/></StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource NavButton}" Click="Nav_Click" Tag="Статистика" AutomationProperties.Name="Статистика">
+                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE9D2;" Style="{StaticResource NavIcon}"/><TextBlock Text="Статистика" VerticalAlignment="Center"/></StackPanel>
+                    </Button>
+                </StackPanel>
+                <StackPanel x:Name="SidebarFooter" DockPanel.Dock="Bottom">
+                    <Border x:Name="SidebarInfoCard" Background="{DynamicResource SoftSurface}" CornerRadius="11" Padding="12,10" Margin="2,0,2,10">
+                        <StackPanel>
+                            <TextBlock Text="Локальная обработка" FontWeight="SemiBold" FontSize="12"/>
+                            <TextBlock Text="Аудио и тексты остаются на этом устройстве." TextWrapping="Wrap" Foreground="{DynamicResource MutedInk}" FontSize="11" Margin="0,4,0,0"/>
+                        </StackPanel>
+                    </Border>
+                    <Button Style="{StaticResource NavButton}" Click="Nav_Click" Tag="Настройки" AutomationProperties.Name="Настройки">
+                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE713;" Style="{StaticResource NavIcon}"/><TextBlock Text="Настройки" VerticalAlignment="Center"/></StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource NavButton}" Click="Nav_Click" Tag="О программе" AutomationProperties.Name="О программе">
+                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE946;" Style="{StaticResource NavIcon}"/><TextBlock Text="О программе" VerticalAlignment="Center"/></StackPanel>
+                    </Button>
+                    <TextBlock x:Name="SidebarVersionLabel" Text="VOICEDESK 1.1  ·  WINDOWS" Margin="10,10,0,0" FontSize="9" Foreground="{DynamicResource MutedInk}"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Page host -->
+        <Grid x:Name="PageArea" Grid.Row="1" Grid.Column="1" Margin="32,24,36,28">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+            <Grid x:Name="PageHeader" Margin="0,0,0,20">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <StackPanel x:Name="PageHeaderText" Grid.Column="0">
+                    <TextBlock x:Name="PageEyebrow" Text="YOUR VOICE, IN FOCUS" Foreground="{DynamicResource MutedInk}" FontSize="10" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="PageTitle" Text="Добро пожаловать" FontSize="28" FontWeight="SemiBold" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+                <StackPanel x:Name="HeaderActions" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                    <Border x:Name="MicrophonePill" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="10" Padding="12,0" Height="40" Margin="0,0,3,0" VerticalAlignment="Center">
+                        <TextBlock x:Name="MicrophoneStatus" Text="●  Микрофон проверяется" FontSize="11" Foreground="{DynamicResource MutedInk}" VerticalAlignment="Center" MaxWidth="260" TextTrimming="CharacterEllipsis"/>
+                    </Border>
+                    <Button x:Name="NewDictationButton" Content="＋  Новая диктовка" Click="NewDictation_Click" Style="{StaticResource PrimaryButton}" Height="40" Padding="16,8" Margin="8,0,0,0" ToolTip="Открыть голосовую студию и начать новую диктовку"/>
+                </StackPanel>
+            </Grid>
+            <ContentControl x:Name="PageHost" Grid.Row="1" Focusable="False"/>
+        </Grid>
+
+        <!-- Splash while the shell paints -->
+        <Border x:Name="SplashScreen" Grid.RowSpan="2" Grid.ColumnSpan="2" Background="{DynamicResource WindowBackground}" Visibility="Collapsed" Panel.ZIndex="10">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Image Source="Assets/voicedesk.png" Width="76" Height="76" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                <TextBlock Text="VoiceDesk Studio" FontSize="24" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,18,0,4"/>
+                <TextBlock Text="ЛОКАЛЬНАЯ РАБОЧАЯ СРЕДА  ·  ВЕРСИЯ 1.1" FontSize="10" Foreground="{DynamicResource MutedInk}" HorizontalAlignment="Center"/>
+                <ProgressBar Width="140" Height="4" Minimum="0" Maximum="100" Value="100" Margin="0,22,0,0" Foreground="{DynamicResource Accent}"/>
+            </StackPanel>
+        </Border>
+
+        <!-- Morph snapshot layer for minimize / maximize / restore transitions -->
+        <Canvas x:Name="TransitionCanvas" Grid.RowSpan="2" Grid.ColumnSpan="2" IsHitTestVisible="False" ClipToBounds="True" Visibility="Collapsed" Panel.ZIndex="30"/>
+    </Grid>
+</Window>

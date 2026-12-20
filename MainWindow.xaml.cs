@@ -1,0 +1,2841 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+using System.Globalization;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
+using Microsoft.Win32;
+using NAudio.Wave;
+using Button = System.Windows.Controls.Button;
+using Panel = System.Windows.Controls.Panel;
+using TextBox = System.Windows.Controls.TextBox;
+using ProgressBar = System.Windows.Controls.ProgressBar;
+using Brush = System.Windows.Media.Brush;
+using Application = System.Windows.Application;
+using Brushes = System.Windows.Media.Brushes;
+using Color = System.Windows.Media.Color;
+using FontFamily = System.Windows.Media.FontFamily;
+using HorizontalAlignment = System.Windows.HorizontalAlignment;
+using Orientation = System.Windows.Controls.Orientation;
+using SaveFileDialog = Microsoft.Win32.SaveFileDialog;
+using OpenFileDialog = Microsoft.Win32.OpenFileDialog;
+using UniformGrid = System.Windows.Controls.Primitives.UniformGrid;
+using ClipboardDataObject = System.Windows.IDataObject;
+using PixelFormats = System.Windows.Media.PixelFormats;
+
+namespace VoiceDeskStudio;
+
+public partial class MainWindow : Window
+{
+    private readonly string _dataDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VoiceDesk", "Studio");
+    private readonly ObservableCollection<DictationSession> _sessions = [];
+    private readonly ObservableCollection<DictationSession> _trash = [];
+    private readonly HashSet<int> _hotkeyRegistrations = [];
+    private readonly ObservableCollection<string> _dictionary = [];
+    private StackPanel? _dictionaryList;
+    private SpeechRecognitionService _speech = new("ru");
+    private string _language = "ru";
+    private string _speechLanguage = "ru";
+    private Task<SpeechRecognitionOutcome>? _transcriptionTask;
+    private DictationSession? _transcriptionSession;
+    private bool _transcriptionFromRecording;
+    private readonly DispatcherTimer _recordingTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly DispatcherTimer _splashTimer = new() { Interval = TimeSpan.FromMilliseconds(650) };
+    private WaveInEvent? _capture;
+    private WaveFileWriter? _writer;
+    private TaskCompletionSource? _captureStopped;
+    private MediaPlayer? _audioPlayer;
+    private Window? _audioPlayerWindow;
+    private System.Windows.Forms.NotifyIcon? _trayIcon;
+    private ContextMenu? _trayMenu;
+    private FloatingWindow? _floatingWindow;
+    private TextBox? _editor;
+    private DictationSession? _editorSession;
+    private readonly DispatcherTimer _editorSaveTimer = new() { Interval = TimeSpan.FromMilliseconds(650) };
+    private TextBlock? _liveTranscript;
+    private TextBlock? _recordingState;
+    private TextBlock? _recordingClock;
+    private TextBlock? _levelLabel;
+    private ProgressBar? _levelBar;
+    private ProgressBar? _recordingWaveform;
+    private Button? _recordButton;
+    private Button? _stopButton;
+    private WindowState _restoreWindowState = WindowState.Normal;
+    private string _currentTranscript = "";
+    private string? _activeAudioPath;
+    private DateTime _recordingStarted;
+    private int _recordedSeconds;
+    private bool _isRecording;
+    private bool _isTranscribing;
+    private int _selectedMicrophoneIndex;
+    private int _sampleRate = 16000;
+    private int _channels = 1;
+    private int _lastMicrophoneLevel;
+    private readonly List<double> _waveformLevels = [];
+    private bool _autoPlayLatest;
+    private bool _normalizePunctuation = true;
+    private bool _removeFillers;
+    private bool _isPaused;
+    private bool _darkTheme;
+    private bool _closeToTray;
+    private bool _autoInsert;
+    private bool _copyAfterTranscription;
+    private bool _targetFocusChanged;
+    private bool _finishingRecording;
+    private string _currentPage = "Главная";
+    private IntPtr _targetWindow;
+    private IntPtr _lastExternalWindow;
+    private IntPtr _lastRecordedWindow;
+    private WinEventDelegate? _foregroundEventHandler;
+    private IntPtr _foregroundEventHook;
+
+    private bool _allowExit;
+    private bool _closeAnimationRunning;
+    private bool _suppressStateAnimation;
+    private bool _isFullScreen;
+    private WindowState _stateBeforeFullScreen;
+    private int _animationGeneration;
+    private WindowState _lastWindowState = WindowState.Normal;
+    private readonly ScaleTransform _windowScale = new(1, 1);
+    private readonly TranslateTransform _windowTranslate = new(0, 0);
+
+    private readonly List<(Button Button, TextBlock Icon, TextBlock Label)> _navButtons = [];
+    private readonly List<Border> _statCards = [];
+    private UniformGrid? _statGrid;
+    private Grid? _dashCenter;
+    private Border? _dashHero;
+    private Border? _dashRight;
+    private bool? _dashWide;
+    private UniformGrid? _statsGrid;
+    private int _sidebarTier = -1;
+    private bool _studioStackedLayout;
+    private bool _inResponsiveLayout;
+    private bool _responsiveInitialized;
+
+    private const int HotkeyId = 0x5151;
+    private const int FinishHotkeyId = 0x5152;
+    private const int HotkeyCheckId = 0x5153;
+    private const int FinishHotkeyCheckId = 0x5154;
+    private const int WmHotkey = 0x0312;
+    private const uint ModControl = 0x0002;
+    private const uint ModShift = 0x0004;
+    private const uint ModAlt = 0x0001;
+    private const uint VkSpace = 0x20;
+    private const uint VkEnter = 0x0D;
+
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint key);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool UnregisterHotKey(IntPtr hwnd, int id);
+    [DllImport("user32.dll")] private static extern uint GetClipboardSequenceNumber();
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr window);
+    [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr window, int command);
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll", SetLastError = true)] private static extern uint SendInput(uint count, [In] NativeInput[] inputs, int size);
+
+    [StructLayout(LayoutKind.Sequential)] private struct NativeInput { public uint Type; public NativeInputUnion Data; }
+    [StructLayout(LayoutKind.Explicit)] private struct NativeInputUnion { [FieldOffset(0)] public KeyboardInput Keyboard; }
+    [StructLayout(LayoutKind.Sequential)] private struct KeyboardInput { public ushort VirtualKey; public ushort ScanCode; public uint Flags; public uint Time; public IntPtr ExtraInfo; }
+    private const uint InputKeyboard = 1;
+    private const uint KeyEventKeyUp = 0x0002;
+    private const ushort VkControl = 0x11;
+    private const ushort VkV = 0x56;
+    private const uint EventSystemForeground = 0x0003;
+    private const uint WineventOutOfContext = 0x0000;
+
+    private delegate void WinEventDelegate(IntPtr hook, uint eventType, IntPtr window, int objectId, int childId, uint threadId, uint eventTime);
+    [DllImport("user32.dll")] private static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr eventHook, WinEventDelegate callback, uint processId, uint threadId, uint flags);
+    [DllImport("user32.dll")] private static extern bool UnhookWinEvent(IntPtr hook);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+
+    public MainWindow()
+    {
+        InitializeComponent();
+
+        Directory.CreateDirectory(Path.Combine(_dataDirectory, "Audio"));
+        LoadData();
+        Loc.SetLanguage(_language);
+        Loc.ApplyCulture();
+        if (!string.Equals(_speech.Language, _speechLanguage, StringComparison.Ordinal))
+        {
+            _speech.Dispose();
+            _speech = new SpeechRecognitionService(_speechLanguage);
+        }
+        CollectNavButtons();
+        _recordingTimer.Tick += (_, _) => UpdateRecordingClock();
+        _splashTimer.Tick += (_, _) => { _splashTimer.Stop(); SplashScreen.Visibility = Visibility.Collapsed; };
+        _editorSaveTimer.Tick += (_, _) => SaveEditorDraft();
+        // Translate the static XAML shell once before the first page is built.
+        Loc.Apply(this);
+        Navigate("Главная");
+        // Create the tray icon and hotkeys as soon as the native window exists,
+        // so a hidden autostart window still exposes its tray entry immediately.
+        SourceInitialized += (_, _) => InitializeWindowsIntegration();
+        Loaded += (_, _) =>
+        {
+            _responsiveInitialized = true;
+
+            ApplyResponsiveLayout();
+        };
+        SplashScreen.Visibility = Visibility.Visible;
+        _splashTimer.Start();
+        // Load the selected acoustic model in the background so the first dictation is transcribed instantly.
+        _ = _speech.PreloadAsync();
+    }
+
+    private void InitializeWindowsIntegration()
+    {
+        var handle = new WindowInteropHelper(this).Handle;
+        var source = HwndSource.FromHwnd(handle);
+        source?.AddHook(WindowMessageHook);
+        _foregroundEventHandler = ForegroundWindowChanged;
+        _foregroundEventHook = SetWinEventHook(EventSystemForeground, EventSystemForeground, IntPtr.Zero, _foregroundEventHandler, 0, 0, WineventOutOfContext);
+        var hotkeyRegistered = RegisterHotKey(handle, HotkeyId, ModControl | ModShift, VkSpace);
+        var finishHotkeyRegistered = RegisterHotKey(handle, FinishHotkeyId, ModControl | ModShift, VkEnter);
+        if (!finishHotkeyRegistered) finishHotkeyRegistered = RegisterHotKey(handle, FinishHotkeyId, ModControl | ModAlt, VkEnter);
+        if (hotkeyRegistered) _hotkeyRegistrations.Add(HotkeyId);
+        if (finishHotkeyRegistered) _hotkeyRegistrations.Add(FinishHotkeyId);
+
+        _trayMenu = BuildTrayMenu();
+        _trayIcon = new System.Windows.Forms.NotifyIcon
+        {
+            Text = "VoiceDesk Studio",
+            Icon = LoadTrayIcon(),
+            Visible = true
+        };
+        _trayIcon.MouseClick += (_, args) =>
+        {
+            if (args.Button == System.Windows.Forms.MouseButtons.Left) Dispatcher.Invoke(ShowFromTray);
+        };
+        _trayIcon.MouseUp += (_, args) =>
+        {
+            if (args.Button == System.Windows.Forms.MouseButtons.Right) Dispatcher.Invoke(() => ShowTrayMenu());
+        };
+        _trayIcon.DoubleClick += (_, _) => Dispatcher.Invoke(ShowFromTray);
+        RefreshMicrophoneStatus();
+        UpdateWindowChromeTheme();
+        if ((!hotkeyRegistered || !finishHotkeyRegistered) && MicrophoneStatus.Text?.StartsWith("●", StringComparison.Ordinal) == true)
+        {
+            MicrophoneStatus.Text = Loc.T("⚠  Одна или несколько глобальных клавиш заняты");
+            MicrophoneStatus.Foreground = Brush("Warning");
+        }
+    }
+
+    private static System.Drawing.Icon LoadTrayIcon()
+    {
+        try
+        {
+            var resource = Application.GetResourceStream(new Uri("pack://application:,,,/Assets/voicedesk.ico"));
+            if (resource != null)
+            {
+                using var stream = resource.Stream;
+                using var copy = new MemoryStream();
+                stream.CopyTo(copy);
+                copy.Position = 0;
+                return new System.Drawing.Icon(copy, System.Windows.Forms.SystemInformation.SmallIconSize);
+            }
+        }
+        catch
+        {
+        }
+        return System.Drawing.SystemIcons.Application;
+    }
+
+    private ContextMenu BuildTrayMenu()
+    {
+        var menu = new ContextMenu();
+        menu.Items.Add(TrayMenuItem("\uE7B3", Loc.T("Показать"), ShowFromTray));
+        menu.Items.Add(TrayMenuItem("\uE720", Loc.T("Начать запись"), StartNewSessionFromTray));
+        menu.Items.Add(TrayMenuItem("\uE718", Loc.T("Плавающая панель"), ToggleFloatingWindow));
+        menu.Items.Add(new Separator());
+        var exit = TrayMenuItem("\uE7E8", Loc.T("Выход"), ExitApplication);
+        exit.SetResourceReference(Control.ForegroundProperty, "Error");
+        menu.Items.Add(exit);
+        return menu;
+    }
+
+    private void RebuildTrayMenu()
+    {
+        if (_trayMenu is not null) _trayMenu.IsOpen = false;
+        _trayMenu = BuildTrayMenu();
+        Loc.Apply(_trayMenu);
+    }
+
+    private static MenuItem TrayMenuItem(string glyph, string text, Action action)
+    {
+        var icon = new TextBlock
+        {
+            Text = glyph,
+            FontFamily = (FontFamily)Application.Current.FindResource("IconFont"),
+            FontSize = 13,
+            Width = 26,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var label = new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center };
+        var header = new StackPanel { Orientation = Orientation.Horizontal };
+        header.Children.Add(icon);
+        header.Children.Add(label);
+        var item = new MenuItem { Header = header };
+        item.Click += (_, _) => action();
+        return item;
+    }
+
+    private void ShowTrayMenu(UIElement? anchor = null)
+    {
+        if (_trayMenu is null) return;
+        _trayMenu.IsOpen = false;
+        _trayMenu.PlacementTarget = anchor ?? this;
+        if (anchor is not null)
+        {
+            _trayMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            _trayMenu.HorizontalOffset = -64;
+            _trayMenu.VerticalOffset = 6;
+        }
+        else
+        {
+            _trayMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
+            _trayMenu.HorizontalOffset = 0;
+            _trayMenu.VerticalOffset = 0;
+        }
+        _trayMenu.IsOpen = true;
+    }
+
+    private IntPtr WindowMessageHook(IntPtr handle, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (message == WmHotkey && wParam.ToInt32() == HotkeyId)
+        {
+            Dispatcher.Invoke(ToggleRecording);
+            handled = true;
+        }
+        else if (message == WmHotkey && wParam.ToInt32() == FinishHotkeyId)
+        {
+            Dispatcher.Invoke(() => { if (_isRecording) StopRecording(); });
+            handled = true;
+        }
+        return IntPtr.Zero;
+    }
+
+    private void LoadData()
+    {
+        var settingsPath = Path.Combine(_dataDirectory, "settings.json");
+        if (File.Exists(settingsPath))
+        {
+            try
+            {
+                var settings = JsonSerializer.Deserialize<StudioSettings>(File.ReadAllText(settingsPath));
+                if (settings is not null)
+                {
+                    _closeToTray = settings.CloseToTray;
+                    _autoInsert = settings.AutoInsert;
+                    _darkTheme = settings.DarkTheme;
+                    _selectedMicrophoneIndex = settings.MicrophoneIndex;
+                    _sampleRate = settings.SampleRate is 44100 or 48000 ? settings.SampleRate : 16000;
+                    _channels = settings.Channels == 2 ? 2 : 1;
+                    _autoPlayLatest = settings.AutoPlayLatest;
+                    _normalizePunctuation = settings.NormalizePunctuation;
+                    _removeFillers = settings.RemoveFillers;
+                    _language = string.Equals(settings.Language, "en", StringComparison.OrdinalIgnoreCase) ? "en" : "ru";
+                    _speechLanguage = SpeechRecognitionService.NormalizeLanguage(settings.SpeechLanguage);
+                }
+            }
+            catch (JsonException) { }
+        }
+
+        var sessionsPath = Path.Combine(_dataDirectory, "sessions.json");
+        if (File.Exists(sessionsPath))
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(File.ReadAllText(sessionsPath));
+                if (document.RootElement.ValueKind == JsonValueKind.Array)
+                    foreach (var element in document.RootElement.EnumerateArray())
+                        if (TryReadSession(element, out var session)) _sessions.Add(session);
+            }
+            catch (JsonException) { }
+        }
+
+        var dictionaryPath = Path.Combine(_dataDirectory, "dictionary.json");
+        if (File.Exists(dictionaryPath))
+        {
+            try
+            {
+                var content = File.ReadAllText(dictionaryPath);
+                if (content.TrimStart().StartsWith('[')) foreach (var word in JsonSerializer.Deserialize<List<string>>(content) ?? []) _dictionary.Add(word);
+                else if (content.TrimStart().StartsWith('{'))
+                {
+                    using var document = JsonDocument.Parse(content);
+                    if (document.RootElement.TryGetProperty("Items", out var items) && items.ValueKind == JsonValueKind.Array)
+                        foreach (var item in items.EnumerateArray()) if (item.ValueKind == JsonValueKind.String && item.GetString() is { } word) _dictionary.Add(word);
+                }
+            }
+            catch (JsonException) { }
+        }
+        var trashPath = Path.Combine(_dataDirectory, "trash.json");
+        if (File.Exists(trashPath))
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(File.ReadAllText(trashPath));
+                if (document.RootElement.ValueKind == JsonValueKind.Array)
+                    foreach (var element in document.RootElement.EnumerateArray())
+                        if (TryReadSession(element, out var session)) _trash.Add(session);
+            }
+            catch (JsonException) { }
+        }
+    }
+
+    private void SaveData()
+    {
+        Directory.CreateDirectory(_dataDirectory);
+        WriteJsonAtomically(Path.Combine(_dataDirectory, "sessions.json"), _sessions);
+        WriteJsonAtomically(Path.Combine(_dataDirectory, "dictionary.json"), _dictionary);
+        WriteJsonAtomically(Path.Combine(_dataDirectory, "settings.json"), new StudioSettings { CloseToTray = _closeToTray, AutoInsert = _autoInsert, AutoPlayLatest = _autoPlayLatest, DarkTheme = _darkTheme, MicrophoneIndex = _selectedMicrophoneIndex, NormalizePunctuation = _normalizePunctuation, RemoveFillers = _removeFillers, SampleRate = _sampleRate, Channels = _channels, Language = _language, SpeechLanguage = _speechLanguage });
+        WriteJsonAtomically(Path.Combine(_dataDirectory, "trash.json"), _trash);
+    }
+
+    private static void WriteJsonAtomically<T>(string path, T value)
+    {
+        var temporaryPath = path + ".tmp";
+        try
+        {
+            File.WriteAllText(temporaryPath, JsonSerializer.Serialize(value, JsonOptions));
+            File.Move(temporaryPath, path, overwrite: true);
+        }
+        catch
+        {
+            if (File.Exists(temporaryPath)) File.Delete(temporaryPath);
+            throw;
+        }
+    }
+
+    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+
+    private static bool TryReadSession(JsonElement element, out DictationSession session)
+    {
+        session = new DictationSession();
+        if (element.ValueKind != JsonValueKind.Object) return false;
+        var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+        session.Id = ReadString(element, "Id", "id", "SessionId", "session_id") ?? Guid.NewGuid().ToString("N");
+        session.Title = ReadString(element, "Title", "title", "Name", "name") ?? "Сессия VoiceDesk";
+        session.CreatedAt = ReadDate(element, "CreatedAt", "createdAt", "Created", "Date", "Timestamp") ?? DateTime.Now;
+        session.UpdatedAt = ReadDate(element, "UpdatedAt", "ModifiedAt", "Updated") ?? session.CreatedAt;
+        session.OriginalText = ReadString(element, "OriginalText", "originalText", "Transcript", "Text", "text") ?? "";
+        session.EditedText = ReadString(element, "EditedText", "editedText", "ProcessedText") ?? session.OriginalText;
+        session.DurationSeconds = ReadInt(element, "DurationSeconds", "durationSeconds", "Duration", "duration");
+        session.AudioPath = ReadString(element, "AudioPath", "audioPath", "RecordingPath", "AudioFile");
+        session.Engine = ReadString(element, "Engine", "Recognizer", "RecognitionEngine") ?? "Imported session";
+        session.SampleRate = ReadInt(element, "SampleRate", "sampleRate");
+        var segmentsProperty = element.EnumerateObject().FirstOrDefault(property => property.Name.Equals("Segments", StringComparison.OrdinalIgnoreCase));
+        if (segmentsProperty.Value.ValueKind == JsonValueKind.Array)
+            session.Segments = JsonSerializer.Deserialize<List<TranscriptSegment>>(segmentsProperty.Value.GetRawText(), options) ?? [];
+        if (session.AudioPath is not null && !Path.IsPathRooted(session.AudioPath)) session.AudioPath = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Environment.ProcessPath) ?? "", session.AudioPath));
+        return true;
+    }
+
+    private static string? ReadString(JsonElement element, params string[] names)
+    {
+        foreach (var property in element.EnumerateObject())
+            if (names.Contains(property.Name, StringComparer.OrdinalIgnoreCase) && property.Value.ValueKind == JsonValueKind.String) return property.Value.GetString();
+        return null;
+    }
+
+    private static int ReadInt(JsonElement element, params string[] names)
+    {
+        foreach (var property in element.EnumerateObject())
+            if (names.Contains(property.Name, StringComparer.OrdinalIgnoreCase) && property.Value.TryGetInt32(out var value)) return Math.Max(0, value);
+        return 0;
+    }
+
+    private static DateTime? ReadDate(JsonElement element, params string[] names)
+    {
+        foreach (var property in element.EnumerateObject())
+            if (names.Contains(property.Name, StringComparer.OrdinalIgnoreCase) && property.Value.ValueKind == JsonValueKind.String && property.Value.TryGetDateTime(out var date)) return date;
+        return null;
+    }
+
+    [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
+    [DllImport("user32.dll")] private static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
+    [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] private struct MONITORINFO { public uint Size; public RECT Monitor; public RECT Work; public uint Flags; }
+    private const uint MonitorDefaultToNearest = 2;
+
+    private void FixMaximizedBounds()
+    {
+        // A maximized borderless WPF window is one pixel per edge larger than the work area;
+        // clamp it so the right and bottom of the interface are never hidden off-screen.
+        if (WindowState != WindowState.Maximized) return;
+        var handle = new WindowInteropHelper(this).Handle;
+        if (handle == IntPtr.Zero) return;
+        var monitor = MonitorFromWindow(handle, MonitorDefaultToNearest);
+        if (monitor == IntPtr.Zero) return;
+        var info = new MONITORINFO { Size = (uint)Marshal.SizeOf<MONITORINFO>() };
+        if (!GetMonitorInfo(monitor, ref info)) return;
+        var bounds = _isFullScreen ? info.Monitor : info.Work;
+        var source = PresentationSource.FromVisual(this);
+        var transform = source?.CompositionTarget?.TransformFromDevice ?? Matrix.Identity;
+        var topLeft = transform.Transform(new Point(bounds.Left, bounds.Top));
+        var bottomRight = transform.Transform(new Point(bounds.Right, bounds.Bottom));
+        var width = bottomRight.X - topLeft.X;
+        var height = bottomRight.Y - topLeft.Y;
+        if (width <= 0 || height <= 0) return;
+        Left = topLeft.X;
+        Top = topLeft.Y;
+        Width = width;
+        Height = height;
+    }
+
+    private void Window_StateChanged(object? sender, EventArgs e)
+    {
+        _lastWindowState = WindowState;
+        if (WindowState != WindowState.Minimized) _restoreWindowState = WindowState;
+    }
+
+
+    private void Window_Closing(object? sender, CancelEventArgs e)
+    {
+        if (!_allowExit)
+        {
+            // Closing the window only hides it to the tray; the app keeps running in the background.
+            e.Cancel = true;
+
+            if (IsExternalWindow(GetForegroundWindow())) _lastExternalWindow = GetForegroundWindow();
+            FlushEditorDraft();
+            if (_isRecording) StopRecording();
+            if (_trayMenu is not null) _trayMenu.IsOpen = false;
+            if (!IsVisible) return;
+            Hide();
+            return;
+        }
+
+
+
+        _editorSaveTimer.Stop();
+        _recordingTimer.Stop();
+        if (IsExternalWindow(GetForegroundWindow())) _lastExternalWindow = GetForegroundWindow();
+        if (_foregroundEventHook != IntPtr.Zero) { UnhookWinEvent(_foregroundEventHook); _foregroundEventHook = IntPtr.Zero; }
+        if (_trayIcon is not null) { _trayIcon.Visible = false; _trayIcon.Dispose(); _trayIcon = null; }
+        var handle = new WindowInteropHelper(this).Handle;
+        if (handle != IntPtr.Zero)
+        {
+            UnregisterHotKey(handle, HotkeyId);
+            UnregisterHotKey(handle, FinishHotkeyId);
+        }
+        _hotkeyRegistrations.Clear();
+        if (_floatingWindow is not null) { try { _floatingWindow.Close(); } catch { } _floatingWindow = null; }
+        if (_audioPlayer is not null) { try { _audioPlayer.Close(); } catch { } _audioPlayer = null; }
+        if (_transcriptionTask is null || _transcriptionTask.IsCompleted) _speech.Dispose();
+        try { SaveData(); } catch { }
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        base.OnClosed(e);
+        if (_allowExit) Application.Current.Shutdown();
+    }
+
+    public bool IsAllowingExit => _allowExit;
+
+    private void ExitApplication()
+    {
+        if (_allowExit) return;
+        _allowExit = true;
+        FinalizePendingTranscriptionOnExit(TimeSpan.FromSeconds(6));
+        FinishActiveRecordingForExit();
+        FlushEditorDraft();
+        Close();
+    }
+
+    private void FinalizePendingTranscriptionOnExit(TimeSpan timeout)
+    {
+        var task = _transcriptionTask;
+        var session = _transcriptionSession;
+        if (task is null || session is null) return;
+        try
+        {
+            if (!task.Wait(timeout)) return; // The session with its audio is already saved; it can be re-recognized later.
+            if (task.Status == TaskStatus.RanToCompletion) ApplyTranscription(session, task.Result, null, _transcriptionFromRecording);
+            else ApplyTranscription(session, null, task.Exception?.GetBaseException() ?? new OperationCanceledException(), _transcriptionFromRecording);
+        }
+        catch (Exception exception)
+        {
+            ApplyTranscription(session, null, exception, _transcriptionFromRecording);
+        }
+    }
+
+    private void FinishActiveRecordingForExit()
+    {
+        if (!_isRecording) return;
+        _isRecording = false; _isPaused = false; _recordingTimer.Stop();
+        try { _capture?.StopRecording(); } catch { }
+        try { _captureStopped?.Task.Wait(TimeSpan.FromSeconds(2)); } catch { }
+        _capture?.Dispose(); _capture = null;
+        _writer?.Dispose(); _writer = null;
+        _captureStopped = null;
+        var audioPath = _activeAudioPath; _activeAudioPath = null;
+        if (audioPath is null || !File.Exists(audioPath)) return;
+
+        DictationSession session;
+        try { session = SaveSession("", audioPath); } catch { return; }
+        _isTranscribing = true;
+        try
+        {
+            var task = Task.Run(() => _speech.Transcribe(audioPath));
+            _transcriptionTask = task;
+            _transcriptionSession = session;
+            _transcriptionFromRecording = true;
+            if (task.Wait(TimeSpan.FromSeconds(6)) && task.Status == TaskStatus.RanToCompletion)
+                ApplyTranscription(session, task.Result, null, fromRecording: false);
+            else
+            {
+                // The audio is saved with its session; the draft can be recognized later from History.
+                _isTranscribing = false;
+                _transcriptionSession = null;
+            }
+        }
+        catch (Exception exception)
+        {
+            ApplyTranscription(session, null, exception, fromRecording: false);
+        }
+    }
+
+    private void StartNewSessionFromTray()
+    {
+        ShowFromTray();
+        if (_isRecording || _finishingRecording || _isTranscribing) { Navigate("Голосовая студия"); return; }
+        _currentTranscript = "";
+        Navigate("Голосовая студия");
+        StartRecording();
+    }
+
+    private void StopAndCopyFromFloating()
+    {
+        if (_isRecording) { _copyAfterTranscription = true; StopRecording(); return; }
+        if (_isTranscribing || _finishingRecording) { _copyAfterTranscription = true; FloatingStatus("…  Ожидание расшифровки"); return; }
+        if (string.IsNullOrWhiteSpace(_currentTranscript) || _currentTranscript.StartsWith("Готово к записи", StringComparison.Ordinal) || _currentTranscript.StartsWith("Аудио", StringComparison.Ordinal))
+        {
+            FloatingStatus("Нет текста для копирования");
+            return;
+        }
+        if (CopyToClipboard(_currentTranscript)) FloatingStatus("✓  Текст скопирован");
+    }
+
+    private void FloatingStatus(string text) => _floatingWindow?.SetNotice(text);
+
+    private bool CopyToClipboard(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return false;
+        try
+        {
+            System.Windows.Clipboard.SetText(text);
+            return true;
+        }
+        catch (Exception exception)
+        {
+            Dialogs.Warn(this, "Буфер обмена", Loc.F("Не удалось скопировать текст в буфер обмена.\n\n{0}", exception.Message));
+            return false;
+        }
+    }
+
+    private void ShowFromTray()
+    {
+        Dispatcher.Invoke(() =>
+        {
+            var wasVisible = IsVisible;
+            var wasMinimized = WindowState == WindowState.Minimized;
+            if (!wasVisible) Show();
+            if (WindowState == WindowState.Minimized)
+            {
+
+                WindowState = _restoreWindowState == WindowState.Maximized ? WindowState.Maximized : WindowState.Normal;
+
+            }
+            var handle = new WindowInteropHelper(this).Handle;
+            if (handle != IntPtr.Zero)
+            {
+                ShowWindow(handle, 9);
+                SetForegroundWindow(handle);
+            }
+            Activate();
+
+        });
+    }
+
+    public void ActivateFromAnotherInstance() => ShowFromTray();
+    public void ShowAndStartRecording() => Dispatcher.Invoke(StartNewSessionFromTray);
+
+    private void Nav_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string page }) Navigate(page);
+    }
+
+    private void Navigate(string page)
+    {
+        if (_currentPage == "Текстовый редактор" && page != "Текстовый редактор") FlushEditorDraft();
+        _currentPage = page;
+        PageTitle.Text = Loc.PageTitle(page);
+        PageEyebrow.Text = page == "Главная" ? "YOUR VOICE, IN FOCUS" : "VOICEDESK STUDIO  /  WORKSPACE";
+        foreach (var button in FindVisualChildren<Button>(this).Where(button => button.Tag is string))
+        {
+            var active = (string)button.Tag == page;
+            button.Background = active ? Brush("AccentSoft") : Brushes.Transparent;
+            button.Foreground = active ? Brush("Accent") : Brush("Ink");
+            button.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+        }
+        UpdateWindowChromeTheme();
+
+        switch (page)
+        {
+            case "Главная": ShowDashboard(); break;
+            case "Голосовая студия": ShowStudio(); break;
+            case "Floating Dictation": ShowFloatingPage(); break;
+            case "История диктовок": ShowHistory(); break;
+            case "Текстовый редактор": ShowEditor(); break;
+            case "Словарь": ShowDictionary(); break;
+            case "Статистика": ShowStatistics(); break;
+            case "Настройки": ShowSettings(); break;
+            case "О программе": ShowAbout(); break;
+        }
+    }
+
+    private void NewDictation_Click(object sender, RoutedEventArgs e) => Navigate("Голосовая студия");
+
+    private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.F11 && !(e.Key == Key.Escape && _isFullScreen)) return;
+        e.Handled = true;
+        if (e.IsRepeat) return;
+        if (!_isFullScreen)
+        {
+            _stateBeforeFullScreen = WindowState;
+            _isFullScreen = true;
+            WindowStyle = WindowStyle.None;
+            WindowState = WindowState.Maximized;
+        }
+        else
+        {
+            _isFullScreen = false;
+            WindowState = WindowState.Normal;
+            WindowStyle = WindowStyle.SingleBorderWindow;
+            WindowState = _stateBeforeFullScreen == WindowState.Maximized ? WindowState.Maximized : WindowState.Normal;
+        }
+    }
+    private void Window_SizeChanged(object sender, SizeChangedEventArgs e) => ApplyResponsiveLayout();
+
+    private void ShowDashboard()
+    {
+        ResetPageState();
+        var allSessions = _sessions.ToList();
+        var words = allSessions.Sum(session => CountWords(session.EditedText));
+        var seconds = allSessions.Sum(session => session.DurationSeconds);
+        var todayWords = allSessions.Where(session => session.CreatedAt.Date == DateTime.Today).Sum(session => CountWords(session.EditedText));
+        var latestSession = allSessions.OrderByDescending(session => session.CreatedAt).FirstOrDefault();
+        var content = new StackPanel();
+        content.Children.Add(new TextBlock { Text = "Голосовые заметки без потери фокуса.", FontSize = 15, Foreground = Brush("MutedInk"), Margin = new Thickness(0, 0, 0, 20), TextWrapping = TextWrapping.Wrap });
+
+        var stats = new UniformGrid { Columns = 4, Margin = new Thickness(0, 0, 0, 18) };
+        _statGrid = stats;
+        AddStatCard(stats, "Сессии", _sessions.Count.ToString(), "сохранённых диктовок");
+        AddStatCard(stats, "Распознано слов", words.ToString("N0"), "во всех сессиях");
+        AddStatCard(stats, "Время записи", FormatDuration(seconds), "аудио на устройстве");
+        AddStatCard(stats, "Сегодня", todayWords.ToString("N0"), "слов в новых заметках", last: true);
+        content.Children.Add(stats);
+
+        var center = new Grid();
+        var hero = Card(); hero.Padding = new Thickness(24);
+        var heroContent = new StackPanel();
+        heroContent.Children.Add(new TextBlock { Text = "ГОЛОС  →  ТЕКСТ", FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = Brush("Accent") });
+        heroContent.Children.Add(new TextBlock { Text = "Дайте словам прозвучать.", FontSize = 24, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 10, 0, 6), TextWrapping = TextWrapping.Wrap });
+        heroContent.Children.Add(new TextBlock { Text = "Записывайте идеи, расшифровывайте речь локально и возвращайтесь к работе, не переключаясь между инструментами.", TextWrapping = TextWrapping.Wrap, Foreground = Brush("MutedInk"), FontSize = 13, LineHeight = 19, Margin = new Thickness(0, 0, 0, 18) });
+        var heroActions = new WrapPanel();
+        heroActions.Children.Add(ActionButton("●  Начать диктовку", () => StartRecording(), primary: true, margin: new Thickness(0, 0, 8, 8)));
+        heroActions.Children.Add(ActionButton("▣  Floating Dictation", EnsureFloatingWindow, margin: new Thickness(0, 0, 0, 8)));
+        heroContent.Children.Add(heroActions);
+        var privacy = new Border { Background = Brush("SoftSurface"), CornerRadius = new CornerRadius(9), Padding = new Thickness(12, 9, 12, 9), Margin = new Thickness(0, 14, 0, 0) };
+        privacy.Child = new TextBlock { Text = "Локальная обработка  ·  Записи и тексты хранятся в папке пользователя.", Foreground = Brush("MutedInk"), FontSize = 11, TextWrapping = TextWrapping.Wrap };
+        heroContent.Children.Add(privacy);
+        hero.Child = heroContent;
+        center.Children.Add(hero);
+
+        var right = Card(); right.Padding = new Thickness(18);
+        var rightContent = new StackPanel();
+        rightContent.Children.Add(new TextBlock { Text = "Быстрый доступ", FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(2, 0, 0, 8) });
+        AddQuickAction(rightContent, "◉   Голосовая студия", "Запись и расшифровка", () => Navigate("Голосовая студия"));
+        AddQuickAction(rightContent, "▤   История", "Найти прошлые заметки", () => Navigate("История диктовок"));
+        AddQuickAction(rightContent, "¶   Редактор", "Продолжить работу с текстом", () => Navigate("Текстовый редактор"));
+        AddQuickAction(rightContent, "⚙   Микрофон", "Устройства и параметры", () => Navigate("Настройки"));
+        if (latestSession is not null) AddQuickAction(rightContent, "↻   Продолжить последнюю", latestSession.Title, () => OpenSessionInEditor(latestSession));
+        AddQuickAction(rightContent, "⌁   Словарь", Loc.F("Пользовательских замен: {0}", _dictionary.Count), () => Navigate("Словарь"));
+        right.Child = rightContent;
+        center.Children.Add(right);
+        _dashCenter = center;
+        _dashHero = hero;
+        _dashRight = right;
+        content.Children.Add(center);
+
+        var recent = Card(); recent.Padding = new Thickness(20, 18, 20, 20); recent.Margin = new Thickness(0, 18, 0, 0);
+        var recentStack = new StackPanel();
+        var recentHeader = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 4) };
+        var historyButton = ActionButton("Вся история  →", () => Navigate("История диктовок"), margin: new Thickness(8, 0, 0, 0), compact: true);
+        DockPanel.SetDock(historyButton, Dock.Right); recentHeader.Children.Add(historyButton);
+        recentHeader.Children.Add(new TextBlock { Text = "Недавние сессии", FontSize = 15, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        recentStack.Children.Add(recentHeader);
+        var recentSessions = _sessions.OrderByDescending(session => session.CreatedAt).Take(3).ToList();
+        if (recentSessions.Count == 0)
+            recentStack.Children.Add(EmptyState("Здесь появятся ваши голосовые заметки", "Создайте первую сессию, чтобы сохранить расшифровку и исходную аудиозапись."));
+        else foreach (var session in recentSessions) recentStack.Children.Add(SessionRow(session, false));
+        recent.Child = recentStack; content.Children.Add(recent);
+
+        PageHost.Content = ScrollContent(content);
+        LocalizeCurrentPage();
+    }
+
+    private void ShowStudio()
+    {
+        ResetPageState();
+        var statusCard = Card(); statusCard.Padding = new Thickness(17, 12, 17, 12); statusCard.Margin = new Thickness(0, 0, 0, 14);
+        var statusLine = new DockPanel();
+        _recordingState = new TextBlock { Text = _isRecording ? (_isPaused ? "Ⅱ  Пауза" : "●  Идёт запись") : "○  Готово к записи", FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        statusLine.Children.Add(_recordingState);
+        _recordingClock = new TextBlock { Text = FormatDuration(_isRecording ? (int)(DateTime.Now - _recordingStarted).TotalSeconds : 0), FontSize = 13, FontFamily = new FontFamily("Consolas"), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Foreground = Brush("MutedInk") };
+        DockPanel.SetDock(_recordingClock, Dock.Right); statusLine.Children.Add(_recordingClock);
+        statusCard.Child = statusLine;
+
+        var transcript = Card(); transcript.Padding = new Thickness(22);
+        var transcriptPanel = new Grid();
+        transcriptPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        transcriptPanel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        transcriptPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var transcriptHeader = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+        transcriptHeader.Children.Add(new TextBlock { Text = "Расшифровка", FontSize = 15, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        var offlineBadge = new Border { Background = Brush("SoftSurface"), CornerRadius = new CornerRadius(8), Padding = new Thickness(9, 4, 9, 4), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        offlineBadge.Child = new TextBlock { Text = "Только локально", FontSize = 10, Foreground = Brush("MutedInk") };
+        transcriptHeader.Children.Add(offlineBadge);
+        Grid.SetRow(transcriptHeader, 0); transcriptPanel.Children.Add(transcriptHeader);
+        _liveTranscript = new TextBlock { Text = string.IsNullOrWhiteSpace(_currentTranscript) ? "Готово к записи. Результат распознавания появится здесь." : Loc.T(_currentTranscript), FontSize = 14, LineHeight = 23, Foreground = string.IsNullOrWhiteSpace(_currentTranscript) ? Brush("MutedInk") : Brush("Ink"), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Top };
+        var transcriptScroll = new ScrollViewer { Content = _liveTranscript, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Margin = new Thickness(0, 0, 4, 0) };
+        Grid.SetRow(transcriptScroll, 1); transcriptPanel.Children.Add(transcriptScroll);
+        var waveform = new ProgressBar { Minimum = 0, Maximum = 100, Height = 4, Margin = new Thickness(0, 12, 0, 0), Value = _lastMicrophoneLevel, Foreground = Brush("Accent") };
+        Grid.SetRow(waveform, 2); transcriptPanel.Children.Add(waveform);
+        _recordingWaveform = waveform;
+        transcript.Child = transcriptPanel;
+
+        var controls = Card(); controls.Padding = new Thickness(20);
+        var panel = new StackPanel();
+        panel.Children.Add(new TextBlock { Text = "Студия", FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 15) });
+        panel.Children.Add(FieldLabel("МИКРОФОН"));
+        var micRow = new Grid { Margin = new Thickness(0, 6, 0, 14) };
+        micRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        micRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var microphonePicker = new System.Windows.Controls.ComboBox { ItemsSource = GetMicrophoneNames(), SelectedIndex = GetSelectedMicrophoneIndex() };
+        microphonePicker.SelectionChanged += (_, _) => { if (microphonePicker.SelectedIndex >= 0) { SelectedMicrophoneIndex = microphonePicker.SelectedIndex; RefreshMicrophoneStatus(); } };
+        micRow.Children.Add(microphonePicker);
+        var refresh = ActionButton("Обновить", () => { RefreshMicrophoneStatus(); ShowStudio(); }, margin: new Thickness(8, 0, 0, 0), compact: true);
+        refresh.Height = 38; refresh.ToolTip = "Обновить список устройств записи";
+        Grid.SetColumn(refresh, 1); micRow.Children.Add(refresh);
+        panel.Children.Add(micRow);
+
+        var pair = new Grid { Margin = new Thickness(0, 0, 0, 14) };
+        pair.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        pair.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var rateStack = new StackPanel { Margin = new Thickness(0, 0, 5, 0) };
+        rateStack.Children.Add(FieldLabel("ЧАСТОТА, ГЦ"));
+        var sampleRatePicker = new System.Windows.Controls.ComboBox { ItemsSource = new[] { 16000, 44100, 48000 }, SelectedItem = _sampleRate, Margin = new Thickness(0, 6, 0, 0) };
+        sampleRatePicker.SelectionChanged += (_, _) => { if (sampleRatePicker.SelectedItem is int sampleRate) { _sampleRate = sampleRate; SaveData(); } };
+        rateStack.Children.Add(sampleRatePicker);
+        Grid.SetColumn(rateStack, 0); pair.Children.Add(rateStack);
+        var channelStack = new StackPanel { Margin = new Thickness(5, 0, 0, 0) };
+        channelStack.Children.Add(FieldLabel("КАНАЛЫ"));
+        var channelsPicker = new System.Windows.Controls.ComboBox { ItemsSource = new[] { Loc.T("Моно"), Loc.T("Стерео") }, SelectedIndex = _channels - 1, Margin = new Thickness(0, 6, 0, 0) };
+        channelsPicker.SelectionChanged += (_, _) => { if (channelsPicker.SelectedIndex >= 0) { _channels = channelsPicker.SelectedIndex + 1; SaveData(); } };
+        channelStack.Children.Add(channelsPicker);
+        Grid.SetColumn(channelStack, 1); pair.Children.Add(channelStack);
+        panel.Children.Add(pair);
+
+        panel.Children.Add(FieldLabel("ВХОДЯЩИЙ СИГНАЛ"));
+        _levelBar = new ProgressBar { Height = 6, Maximum = 100, Value = 0, Margin = new Thickness(0, 9, 0, 6), Foreground = Brush("Accent") }; panel.Children.Add(_levelBar);
+        _levelLabel = new TextBlock { Text = "Ожидание сигнала", FontSize = 11, Foreground = Brush("MutedInk"), Margin = new Thickness(0, 0, 0, 14) }; panel.Children.Add(_levelLabel);
+
+        panel.Children.Add(new Border { Height = 1, Background = Brush("Border"), Margin = new Thickness(0, 0, 0, 14) });
+        _recordButton = ActionButton(_isRecording ? (_isPaused ? "▶  Продолжить" : "Ⅱ  Пауза") : "●  Начать диктовку", ToggleRecording, primary: true, margin: new Thickness(0, 0, 0, 8), stretch: true);
+        _recordButton.MinHeight = 40;
+        panel.Children.Add(_recordButton);
+        _stopButton = ActionButton("■  Завершить и сохранить", () => StopRecording(), margin: new Thickness(0, 0, 0, 8), stretch: true);
+        _stopButton.MinHeight = 40;
+        panel.Children.Add(_stopButton);
+        var quickRow = new UniformGrid { Columns = 2, Margin = new Thickness(0, 0, 0, 0) };
+        var playLatest = ActionButton("▶  Прослушать", () => { var recent = _sessions.FirstOrDefault(session => session.AudioPath is not null && File.Exists(session.AudioPath)); if (recent is not null) PlayAudio(recent); else Dialogs.Info(this, "VoiceDesk Studio", "Сохранённых аудиозаписей пока нет."); }, margin: new Thickness(0, 0, 4, 0), stretch: true, compact: true);
+        playLatest.ToolTip = "Прослушать последнюю сохранённую запись";
+        var floatingButton = ActionButton("▣  Floating", EnsureFloatingWindow, margin: new Thickness(4, 0, 0, 0), stretch: true, compact: true);
+        floatingButton.ToolTip = "Открыть плавающую панель диктовки";
+        quickRow.Children.Add(playLatest); quickRow.Children.Add(floatingButton); panel.Children.Add(quickRow);
+
+        var engineKey = _speechLanguage == "en"
+            ? (_isTranscribing ? "Локальная модель Zipformer Small English распознаёт запись…" : "Офлайн-распознавание английской речи: Zipformer Small English (sherpa-onnx). Интернет и языковые пакеты Windows не требуются.")
+            : (_isTranscribing ? "Локальная модель Vosk Small Russian распознаёт запись…" : "Офлайн-распознавание русской речи: Vosk Small Russian (sherpa-onnx). Интернет и языковые пакеты Windows не требуются.");
+        var engineNote = new Border { Background = Brush("SoftSurface"), CornerRadius = new CornerRadius(9), Padding = new Thickness(11, 9, 11, 9), Margin = new Thickness(0, 16, 0, 0) };
+        engineNote.Child = new TextBlock { Text = Loc.T(engineKey), TextWrapping = TextWrapping.Wrap, FontSize = 10, LineHeight = 15, Foreground = Brush("MutedInk") }; panel.Children.Add(engineNote);
+        controls.Child = panel;
+
+        if (_studioStackedLayout)
+        {
+            statusCard.Margin = new Thickness(0, 0, 0, 12);
+            transcript.Margin = new Thickness(0, 0, 0, 12);
+            transcript.Height = 240;
+            var stack = new StackPanel();
+            stack.Children.Add(statusCard);
+            stack.Children.Add(transcript);
+            stack.Children.Add(controls);
+            PageHost.Content = ScrollContent(stack);
+        }
+        else
+        {
+            var layout = new Grid();
+            layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            Grid.SetRow(statusCard, 0); layout.Children.Add(statusCard);
+            var work = new Grid();
+            work.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.65, GridUnitType.Star) });
+            work.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.9, GridUnitType.Star) });
+            transcript.Margin = new Thickness(0, 0, 14, 0);
+            controls.Child = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
+            Grid.SetColumn(transcript, 0); work.Children.Add(transcript);
+            Grid.SetColumn(controls, 1); work.Children.Add(controls);
+            Grid.SetRow(work, 1); layout.Children.Add(work);
+            PageHost.Content = layout;
+        }
+        UpdateStudioState();
+        LocalizeCurrentPage();
+    }
+
+    private static TextBlock FieldLabel(string text) => new() { Text = text, FontSize = 9, FontWeight = FontWeights.SemiBold, Foreground = Application.Current.MainWindow.FindResource("MutedInk") as Brush };
+
+    private void ShowFloatingPage()
+    {
+        var panel = new StackPanel();
+        var hero = Card(); hero.Padding = new Thickness(24);
+        var heroContent = new StackPanel();
+        heroContent.Children.Add(new TextBlock { Text = "FLOATING DICTATION", FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = Brush("Accent") });
+        heroContent.Children.Add(new TextBlock { Text = "Диктовка поверх других окон", FontSize = 22, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 6) });
+        heroContent.Children.Add(new TextBlock { Text = "Компактная панель остаётся поверх приложений: записывайте, ставьте паузу и копируйте текст, не переключая окна.", TextWrapping = TextWrapping.Wrap, Foreground = Brush("MutedInk"), FontSize = 13, LineHeight = 19 });
+        var keys = new WrapPanel { Margin = new Thickness(0, 14, 0, 0) };
+        keys.Children.Add(KeyHint("Ctrl + Shift + Space", "запись / пауза"));
+        keys.Children.Add(KeyHint("Ctrl + Shift + Enter", "завершить"));
+        heroContent.Children.Add(keys);
+        heroContent.Children.Add(ActionButton("▣  Открыть плавающую панель", EnsureFloatingWindow, primary: true, margin: new Thickness(0, 16, 0, 0)));
+        hero.Child = heroContent;
+        panel.Children.Add(hero);
+        panel.Children.Add(SettingRow("Быстрый запуск", "Открыть компактную панель поверх активного приложения и сразу перейти к записи.", "Показать и начать", () => { if (_floatingWindow is null) ToggleFloatingWindow(); StartNewSessionFromTray(); }));
+        PageHost.Content = ScrollContent(panel);
+        LocalizeCurrentPage();
+    }
+
+    private static Border KeyHint(string key, string meaning)
+    {
+        var content = new StackPanel { Orientation = Orientation.Horizontal };
+        content.Children.Add(new TextBlock { Text = key, FontSize = 11, FontWeight = FontWeights.SemiBold });
+        content.Children.Add(new TextBlock { Text = "  —  " + Loc.T(meaning), FontSize = 11, Foreground = Application.Current.MainWindow.FindResource("MutedInk") as Brush });
+        return new Border { Background = Application.Current.MainWindow.FindResource("SoftSurface") as Brush, CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(0, 0, 8, 8), Child = content };
+    }
+
+    private void ShowHistory()
+    {
+        var stack = new StackPanel();
+        var bar = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 10) };
+
+        var searchField = SearchField("Поиск по названию или тексту…", out var search);
+        searchField.MinWidth = 220; searchField.Margin = new Thickness(0, 0, 8, 8); searchField.VerticalAlignment = VerticalAlignment.Center;
+        searchField.HorizontalAlignment = HorizontalAlignment.Stretch;
+        search.TextChanged += (_, _) => RefreshHistory(stack, search.Text);
+        DockPanel.SetDock(searchField, Dock.Right);
+
+        var sort = new System.Windows.Controls.ComboBox { Height = 40, Margin = new Thickness(0, 0, 8, 8), ItemsSource = new[] { Loc.T("Сначала новые"), Loc.T("Сначала старые"), Loc.T("По названию"), Loc.T("По числу слов") }, SelectedIndex = 0, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left };
+        sort.MinWidth = 160;
+        sort.HorizontalContentAlignment = HorizontalAlignment.Left;
+        sort.SelectionChanged += (_, _) => RefreshHistory(stack, search.Text, sort.SelectedIndex);
+        bar.Children.Add(sort);
+
+        var restore = ActionButton(Loc.F("Корзина ({0})", _trash.Count), ShowTrash, margin: new Thickness(0, 0, 8, 8));
+        restore.Height = 40; restore.VerticalAlignment = VerticalAlignment.Center;
+        restore.ToolTip = "Открыть корзину удалённых диктовок";
+        DockPanel.SetDock(restore, Dock.Right);
+        bar.Children.Add(restore);
+
+        var export = ActionButton("Экспорт…", () => ExportSelectedSession(), margin: new Thickness(0, 0, 0, 8));
+        export.Height = 40; export.VerticalAlignment = VerticalAlignment.Center;
+        export.ToolTip = "Экспортировать выбранную диктовку";
+        DockPanel.SetDock(export, Dock.Right);
+        bar.Children.Add(export);
+
+        stack.Children.Add(bar); RefreshHistory(stack, "", 0); PageHost.Content = ScrollContent(stack);
+        LocalizeCurrentPage();
+    }
+
+    private void RefreshHistory(StackPanel stack, string query, int sortOrder = 0)
+    {
+        while (stack.Children.Count > 1) stack.Children.RemoveAt(1);
+        var matches = _sessions.Where(session => session.Title.Contains(query, StringComparison.CurrentCultureIgnoreCase) || session.EditedText.Contains(query, StringComparison.CurrentCultureIgnoreCase));
+        matches = sortOrder switch
+        {
+            1 => matches.OrderBy(session => session.CreatedAt),
+            2 => matches.OrderBy(session => session.Title, StringComparer.CurrentCultureIgnoreCase),
+            3 => matches.OrderByDescending(session => CountWords(session.EditedText)),
+            _ => matches.OrderByDescending(session => session.CreatedAt)
+        };
+        var matchingSessions = matches.ToList();
+        if (matchingSessions.Count == 0) stack.Children.Add(EmptyState(Loc.T(query.Length == 0 ? "Пока нет сохранённых диктовок" : "Ничего не найдено"), Loc.T(query.Length == 0 ? "Начните диктовку в голосовой студии — сессия появится здесь вместе с аудио и текстом." : "Попробуйте изменить запрос или выбрать другой порядок сортировки.")));
+        else foreach (var session in matchingSessions) stack.Children.Add(SessionRow(session, true));
+        Loc.Apply(stack);
+    }
+
+    private void ShowTrash()
+    {
+        var panel = new StackPanel();
+        panel.Children.Add(ActionButton("←  Назад в историю", () => Navigate("История диктовок"), margin: new Thickness(0, 0, 0, 14), compact: true));
+        if (_trash.Count == 0)
+        {
+            panel.Children.Add(EmptyState("Корзина пуста", "Удалённые диктовки появятся здесь. Их можно восстановить вместе с аудио или удалить навсегда."));
+        }
+        else
+        {
+            panel.Children.Add(new TextBlock { Text = "Удалённые диктовки хранятся вместе с аудио, пока вы не удалите их навсегда.", FontSize = 12, Foreground = Brush("MutedInk"), Margin = new Thickness(2, 0, 0, 12), TextWrapping = TextWrapping.Wrap });
+            foreach (var session in _trash.ToList())
+            {
+                var actions = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
+                actions.Children.Add(ActionButton("Восстановить", () =>
+                {
+                    _trash.Remove(session);
+                    _sessions.Add(session);
+                    SaveData();
+                    ShowTrash();
+                }, primary: true, margin: new Thickness(0, 0, 6, 6), compact: true));
+                var delete = ActionButton("Удалить навсегда", () =>
+                {
+                    if (!Dialogs.Confirm(this, "Удалить навсегда", "Текст и аудиозапись будут удалены без возможности восстановления.", "Удалить навсегда", "Отмена")) return;
+                    _trash.Remove(session);
+                    if (session.AudioPath is not null && File.Exists(session.AudioPath)) File.Delete(session.AudioPath);
+                    SaveData();
+                    ShowTrash();
+                }, margin: new Thickness(0, 0, 6, 6), compact: true);
+                delete.SetResourceReference(Control.ForegroundProperty, "Error");
+                actions.Children.Add(delete);
+                var card = new Border { Background = Brush("Surface"), BorderBrush = Brush("Border"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Padding = new Thickness(16, 14, 16, 10), Margin = new Thickness(0, 0, 0, 10) };
+                var content = SessionSummary(session);
+                content.Children.Add(actions);
+                card.Child = content;
+                panel.Children.Add(card);
+            }
+        }
+        PageTitle.Text = Loc.T("Корзина"); PageEyebrow.Text = Loc.T("ИСТОРИЯ ДИКТОВОК  /  КОРЗИНА"); PageHost.Content = ScrollContent(panel);
+        LocalizeCurrentPage();
+    }
+
+    private void ShowEditor(string? text = null, DictationSession? session = null)
+    {
+        _editorSaveTimer.Stop();
+        _editorSession = session;
+        var grid = new Grid();
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var toolbar = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+        toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var tools = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Left };
+        tools.Children.Add(ActionButton("Копировать", () => { if (_editor is not null) System.Windows.Clipboard.SetText(_editor.SelectedText.Length > 0 ? _editor.SelectedText : _editor.Text); }, margin: new Thickness(0, 0, 8, 0)));
+        tools.Children.Add(ActionButton("Открыть текст…", ImportEditorText, margin: new Thickness(0, 0, 8, 0)));
+        tools.Children.Add(ActionButton("Экспорт…", ExportEditorText, margin: new Thickness(0, 0, 0, 0)));
+        toolbar.Children.Add(tools);
+        var save = ActionButton("Сохранить", () => SaveEditorDraft(), primary: true, margin: new Thickness(0));
+        save.MinWidth = 124; save.HorizontalAlignment = HorizontalAlignment.Right;
+        Grid.SetColumn(save, 1); toolbar.Children.Add(save);
+        Grid.SetRow(toolbar, 0); grid.Children.Add(toolbar);
+
+        _editor = new TextBox
+        {
+            AcceptsReturn = true, AcceptsTab = true, TextWrapping = TextWrapping.Wrap,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            FontSize = 15, Padding = new Thickness(19, 17, 13, 17), BorderThickness = new Thickness(1), Text = text ?? ""
+        };
+        var hint = new TextBlock { Text = "Начните печатать или вставьте текст…", FontSize = 14, Foreground = Brush("MutedInk"), IsHitTestVisible = false, Margin = new Thickness(21, 18, 0, 0), VerticalAlignment = VerticalAlignment.Top };
+        hint.SetResourceReference(TextBlock.ForegroundProperty, "MutedInk");
+        var editorHost = new Grid();
+        editorHost.Children.Add(_editor);
+        editorHost.Children.Add(hint);
+        Grid.SetRow(editorHost, 1); grid.Children.Add(editorHost);
+
+        var footer = new DockPanel { Margin = new Thickness(2, 10, 2, 0) };
+        var autoSave = new TextBlock { Text = "Автосохранение включено", FontSize = 11, Foreground = Brush("MutedInk"), VerticalAlignment = VerticalAlignment.Center };
+        autoSave.SetResourceReference(TextBlock.ForegroundProperty, "MutedInk");
+        DockPanel.SetDock(autoSave, Dock.Right); footer.Children.Add(autoSave);
+        var count = new TextBlock { FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
+        count.SetResourceReference(TextBlock.ForegroundProperty, "MutedInk");
+        footer.Children.Add(count);
+        Grid.SetRow(footer, 2); grid.Children.Add(footer);
+
+        void RefreshEditorMeta()
+        {
+            var current = _editor.Text ?? "";
+            count.Text = $"{WordCountText(CountWords(current))}   ·   {CharacterCountText(current.Length)}   ·   {ParagraphCountText(current.Split('\n').Length)}";
+            hint.Visibility = string.IsNullOrEmpty(current) && !_editor.IsKeyboardFocused ? Visibility.Visible : Visibility.Collapsed;
+        }
+        _editor.PreviewKeyDown += Editor_PreviewKeyDown;
+        _editor.GotKeyboardFocus += (_, _) => hint.Visibility = Visibility.Collapsed;
+        _editor.LostKeyboardFocus += (_, _) => RefreshEditorMeta();
+        _editor.TextChanged += (_, _) =>
+        {
+            RefreshEditorMeta();
+            _editorSaveTimer.Stop();
+            _editorSaveTimer.Start();
+        };
+        RefreshEditorMeta();
+        PageHost.Content = grid;
+        LocalizeCurrentPage();
+    }
+
+    private void ShowDictionary()
+    {
+        var panel = new StackPanel();
+
+        var inputCard = Card();
+        inputCard.Padding = new Thickness(18, 16, 18, 16);
+        inputCard.Margin = new Thickness(0, 0, 0, 16);
+        var inputStack = new StackPanel();
+        inputStack.Children.Add(new TextBlock { Text = "Новая замена", FontSize = 14, FontWeight = FontWeights.SemiBold });
+        inputStack.Children.Add(new TextBlock
+        {
+            Text = "Термины и фразы применяются к итоговой расшифровке после распознавания. Формат: «как распознано => как писать».",
+            FontSize = 11.5,
+            LineHeight = 17,
+            Foreground = Brush("MutedInk"),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 3, 0, 0)
+        });
+        var inputRow = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(0, 12, 0, 0) };
+        var input = new TextBox { ToolTip = "Например: vosk => Vosk", MinHeight = 38 };
+        AutomationProperties.SetName(input, "Новая замена");
+        inputRow.Children.Add(input);
+        var add = ActionButton("Добавить слово", () =>
+        {
+            if (_dictionary.Contains(input.Text.Trim())) { Dialogs.Info(this, "Словарь", "Такая замена уже есть в словаре."); return; }
+            if (!string.IsNullOrWhiteSpace(input.Text)) { _dictionary.Add(input.Text.Trim()); SaveData(); ShowDictionary(); }
+        }, primary: true, margin: new Thickness(0, 8, 0, 0), stretch: true);
+        add.MinHeight = 38;
+        inputRow.Children.Add(add);
+        inputStack.Children.Add(inputRow);
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };
+        actions.Children.Add(ActionButton("Импортировать TXT…", () => ImportDictionary(panel, input), compact: true));
+        actions.Children.Add(ActionButton("Экспорт…", ExportDictionary, compact: true));
+        inputStack.Children.Add(actions);
+        inputCard.Child = inputStack;
+        panel.Children.Add(inputCard);
+
+        _dictionaryList = new StackPanel();
+        panel.Children.Add(_dictionaryList);
+        RenderDictionary(panel, input);
+        PageHost.Content = ScrollContent(panel);
+        LocalizeCurrentPage();
+    }
+
+    private void RenderDictionary(StackPanel panel, TextBox input)
+    {
+        if (_dictionaryList is null) return;
+        _dictionaryList.Children.Clear();
+        if (_dictionary.Count == 0)
+        {
+            _dictionaryList.Children.Add(EmptyState("Словарь пока пуст", "Добавьте термины или фразы, чтобы расшифровка сразу писала их правильно."));
+            return;
+        }
+        _dictionaryList.Children.Add(new TextBlock
+        {
+            Text = Loc.F("Пользовательские замены   ·   {0}", _dictionary.Count),
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Brush("MutedInk"),
+            Margin = new Thickness(3, 0, 0, 8)
+        });
+        foreach (var word in _dictionary.ToList())
+        {
+            var label = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 0) };
+            if (word.Contains("=>", StringComparison.Ordinal))
+            {
+                var parts = word.Split("=>", 2, StringSplitOptions.TrimEntries);
+                var line = new StackPanel { Orientation = Orientation.Horizontal };
+                line.Children.Add(new TextBlock { Text = parts[0], FontSize = 12, Foreground = Brush("MutedInk"), VerticalAlignment = VerticalAlignment.Center });
+                line.Children.Add(new TextBlock { Text = "   →   ", FontSize = 12, Foreground = Brush("MutedInk"), VerticalAlignment = VerticalAlignment.Center });
+                line.Children.Add(new TextBlock { Text = parts[1], FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
+                label.Children.Add(line);
+            }
+            else label.Children.Add(new TextBlock { Text = word, FontSize = 13, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
+
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
+            if (word.Contains("=>", StringComparison.Ordinal))
+            {
+                var parts = word.Split("=>", 2, StringSplitOptions.TrimEntries);
+                actions.Children.Add(ActionButton("Изменить", () =>
+                {
+                    var dialog = new AppDialog(this, "Изменить замену", 440);
+                    dialog.Body.Children.Add(DialogUi.Label("РАСПОЗНАННОЕ СЛОВО ИЛИ ФРАЗА"));
+                    var source = DialogUi.Input(parts[0]);
+                    dialog.Body.Children.Add(source);
+                    dialog.Body.Children.Add(DialogUi.Label("ПРАВИЛЬНОЕ НАПИСАНИЕ"));
+                    var replacement = DialogUi.Input(parts[1]);
+                    dialog.Body.Children.Add(replacement);
+                    var cancel = DialogUi.SecondaryButton("Отмена");
+                    cancel.IsCancel = true;
+                    cancel.Click += (_, _) => dialog.Close();
+                    var save = DialogUi.PrimaryButton("Сохранить");
+                    save.IsDefault = true;
+                    save.Click += (_, _) =>
+                    {
+                        if (string.IsNullOrWhiteSpace(source.Text) || string.IsNullOrWhiteSpace(replacement.Text)) return;
+                        dialog.Accept();
+                    };
+                    dialog.Footer.Children.Add(cancel);
+                    dialog.Footer.Children.Add(save);
+                    if (!dialog.ShowModal() || string.IsNullOrWhiteSpace(source.Text) || string.IsNullOrWhiteSpace(replacement.Text)) return;
+                    var index = _dictionary.IndexOf(word);
+                    if (index >= 0) _dictionary[index] = $"{source.Text.Trim()} => {replacement.Text.Trim()}";
+                    SaveData();
+                    ShowDictionary();
+                }, compact: true, margin: new Thickness(0, 0, 6, 0)));
+            }
+            actions.Children.Add(ActionButton("Удалить", () =>
+            {
+                if (!Dialogs.Confirm(this, "Удалить замену", Loc.F("Удалить «{0}» из словаря?", word), "Удалить", "Отмена")) return;
+                _dictionary.Remove(word);
+                SaveData();
+                ShowDictionary();
+            }, compact: true, margin: new Thickness(0)));
+
+            var row = new DockPanel();
+            DockPanel.SetDock(actions, Dock.Right);
+            row.Children.Add(actions);
+            row.Children.Add(label);
+            _dictionaryList.Children.Add(new Border
+            {
+                Background = Brush("Surface"),
+                BorderBrush = Brush("Border"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(16, 11, 12, 11),
+                Margin = new Thickness(0, 0, 0, 8),
+                Child = row
+            });
+        }
+    }
+
+    private void ShowStatistics()
+    {
+        var panel = new StackPanel(); var grid = new UniformGrid { Columns = 3 };
+        _statsGrid = grid;
+        AddStatCard(grid, "Диктовки", _sessions.Count.ToString(), "в сохранённой истории");
+        AddStatCard(grid, "Всего слов", _sessions.Sum(session => CountWords(session.EditedText)).ToString("N0"), "из реальных расшифровок");
+        AddStatCard(grid, "Длительность", FormatDuration(_sessions.Sum(session => session.DurationSeconds)), "сумма записей");
+        panel.Children.Add(grid);
+        var activity = Card(); activity.Margin = new Thickness(0, 14, 0, 0); activity.Padding = new Thickness(18);
+        var activityPanel = new StackPanel(); activityPanel.Children.Add(new TextBlock { Text = "Количество сессий по дням", FontSize = 14, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 13) });
+        var since = DateTime.Today.AddDays(-6);
+        var dailyCounts = _sessions.Where(session => session.CreatedAt.Date >= since)
+            .GroupBy(session => session.CreatedAt.Date)
+            .ToDictionary(group => group.Key, group => group.Count());
+        var daily = Enumerable.Range(0, 7).Select(offset =>
+        {
+            var day = since.AddDays(offset);
+            return (Day: day, Count: dailyCounts.GetValueOrDefault(day));
+        }).ToList();
+        if (!_sessions.Any()) activityPanel.Children.Add(EmptyState("График появится после первой сессии", "Здесь отображается реальная история активности, без сгенерированных значений."));
+        else
+        {
+            var max = Math.Max(1, daily.Max(day => day.Count));
+            var chart = new UniformGrid { Columns = 7, Height = 118 };
+            foreach (var day in daily)
+            {
+                var column = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(6, 0, 6, 4) };
+                column.Children.Add(new TextBlock { Text = day.Count.ToString(), FontSize = 10, Foreground = Brush("MutedInk"), HorizontalAlignment = HorizontalAlignment.Center });
+                column.Children.Add(new Border { Height = day.Count == 0 ? 4 : Math.Max(8, 64d * day.Count / max), Background = day.Count == 0 ? Brush("Border") : Brush("Accent"), CornerRadius = new CornerRadius(5), Margin = new Thickness(2, 5, 2, 5), VerticalAlignment = VerticalAlignment.Bottom });
+                column.Children.Add(new TextBlock { Text = day.Day.ToString("dd MMM"), FontSize = 9, Foreground = Brush("MutedInk"), HorizontalAlignment = HorizontalAlignment.Center });
+                chart.Children.Add(column);
+            }
+            activityPanel.Children.Add(chart);
+        }
+        activity.Child = activityPanel; panel.Children.Add(activity); PageHost.Content = ScrollContent(panel);
+        LocalizeCurrentPage();
+    }
+
+    private void ShowSettings()
+    {
+        var panel = new StackPanel();
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Настройте VoiceDesk под свой рабочий ритм — изменения сохраняются автоматически.",
+            FontSize = 13,
+            Foreground = Brush("MutedInk"),
+            Margin = new Thickness(2, 0, 0, 16),
+            TextWrapping = TextWrapping.Wrap
+        });
+
+        var finishHotkey = IsHotkeyRegistered(FinishHotkeyId) ? "Ctrl + Shift + Enter" : "Ctrl + Alt + Enter";
+        var uiLanguagePicker = new System.Windows.Controls.ComboBox { Width = 150, ItemsSource = new[] { Loc.T("Русский"), "English" }, SelectedIndex = _language == "en" ? 1 : 0, VerticalAlignment = VerticalAlignment.Center };
+        AutomationProperties.SetName(uiLanguagePicker, Loc.T("Язык интерфейса"));
+        uiLanguagePicker.SelectionChanged += (_, _) =>
+        {
+            if (uiLanguagePicker.SelectedIndex < 0) return;
+            var target = uiLanguagePicker.SelectedIndex == 1 ? "en" : "ru";
+            if (target != _language) Dispatcher.BeginInvoke(() => SwitchUiLanguage(target));
+        };
+        var speechLanguagePicker = new System.Windows.Controls.ComboBox { Width = 150, ItemsSource = new[] { Loc.T("Русский"), "English" }, SelectedIndex = _speechLanguage == "en" ? 1 : 0, VerticalAlignment = VerticalAlignment.Center };
+        AutomationProperties.SetName(speechLanguagePicker, Loc.T("Язык распознавания речи"));
+        speechLanguagePicker.SelectionChanged += (_, _) =>
+        {
+            if (speechLanguagePicker.SelectedIndex < 0) return;
+            var target = speechLanguagePicker.SelectedIndex == 1 ? "en" : "ru";
+            if (target != _speechLanguage) Dispatcher.BeginInvoke(() => SwitchSpeechLanguage(target));
+        };
+
+        panel.Children.Add(SettingsGroup("ЗАПУСК И ОКНО",
+            ("Запуск вместе с Windows", "Автоматически запускать VoiceDesk в трее при входе в систему для текущей учётной записи.", ActionButton(IsStartupEnabled() ? "Отключить" : "Включить", ToggleStartup, margin: new Thickness(0))),
+            ("Трей и фоновая работа", "Кнопка закрытия скрывает окно в трей, кнопка сворачивания оставляет приложение на панели задач. Значок в трее остаётся доступен.", ActionButton("Меню трея", ShowTrayMenuFromSettings, margin: new Thickness(0))),
+            ("Внешний вид", "Переключить светлую или тёмную тему оформления.", ActionButton("Сменить тему", ToggleTheme, margin: new Thickness(0)))));
+
+        panel.Children.Add(SettingsGroup("ЯЗЫК",
+            ("Язык интерфейса", "Язык меню, страниц и диалогов приложения.", uiLanguagePicker),
+            ("Язык распознавания речи", "Язык, на котором распознаётся запись. Модель переключается автоматически.", speechLanguagePicker)));
+
+        panel.Children.Add(SettingsGroup("РАСШИФРОВКА",
+            ("Вставка в активное окно", "Вставлять готовый текст, только если целевое приложение осталось активным.", SwitchToggle(_autoInsert, () => { _autoInsert = !_autoInsert; SaveData(); ShowSettings(); })),
+            ("Чистый текст", "Убирать слова-паразиты из итоговой расшифровки.", SwitchToggle(_removeFillers, () => { _removeFillers = !_removeFillers; SaveData(); ShowSettings(); })),
+            ("Пунктуация", "Нормализовать пробелы перед знаками препинания.", SwitchToggle(_normalizePunctuation, () => { _normalizePunctuation = !_normalizePunctuation; SaveData(); ShowSettings(); })),
+            ("Автовоспроизведение записи", "Начинать прослушивание после расшифровки в голосовой студии.", SwitchToggle(_autoPlayLatest, () => { _autoPlayLatest = !_autoPlayLatest; SaveData(); ShowSettings(); }))));
+
+        panel.Children.Add(SettingsGroup("КЛАВИШИ И РАСПОЗНАВАНИЕ",
+            ("Глобальные клавиши", Loc.F("Ctrl + Shift + Space — запись / пауза. {0} — завершение и сохранение.", finishHotkey), ActionButton("Проверить", CheckHotkeys, margin: new Thickness(0))),
+            ("Распознавание речи", _speechLanguage == "en"
+                ? "Zipformer Small English · офлайн-модель sherpa-onnx, английский язык. Интернет и языковые пакеты Windows не требуются."
+                : "Vosk Small Russian · офлайн-модель sherpa-onnx, русский язык. Интернет и языковые пакеты Windows не требуются.", ActionButton("Проверить", CheckSpeechEngine, margin: new Thickness(0)))));
+
+        panel.Children.Add(SettingsGroup("ДАННЫЕ",
+            ("Локальные данные", _dataDirectory, ActionButton("Открыть папку", OpenDataFolder, margin: new Thickness(0))),
+            ("Автосохранение", "Сессии, аудио и словарь сохраняются в профиле пользователя автоматически.", ActionButton("Открыть папку", OpenDataFolder, margin: new Thickness(0)))));
+
+        PageHost.Content = ScrollContent(panel);
+        LocalizeCurrentPage();
+    }
+
+    private void ShowTrayMenuFromSettings() => ShowTrayMenu();
+
+    private void OpenDataFolder()
+    {
+        try { Process.Start(new ProcessStartInfo("explorer.exe", $"\"{_dataDirectory}\"") { UseShellExecute = true }); }
+        catch (Exception exception) { Dialogs.Warn(this, "Папка данных", Loc.F("Не удалось открыть папку:\n{0}\n\n{1}", _dataDirectory, exception.Message)); }
+    }
+
+    private void ShowAbout()
+    {
+        var panel = new StackPanel();
+        panel.Children.Add(EmptyState("VoiceDesk Studio 1.1", "Рабочее пространство голосовой диктовки для Windows: локальное хранение, офлайн-распознавание и горячая клавиша Ctrl + Shift + Space."));
+        panel.Children.Add(SettingRow("Приватность", _speechLanguage == "en"
+            ? "Аудио обрабатывается локальной моделью sherpa-onnx; файлы остаются в LocalAppData и не отправляются в облако."
+            : "Аудио обрабатывается локальной моделью Vosk (sherpa-onnx); файлы остаются в LocalAppData и не отправляются в облако.", "Открыть папку данных", OpenDataFolder));
+        panel.Children.Add(SettingRow("Речевая модель", SpeechAppDescription(), "Проверить", CheckSpeechEngine));
+        panel.Children.Add(SettingRow("Горячие клавиши", "Ctrl + Shift + Space — запись или пауза, Ctrl + Shift + Enter — завершить и сохранить.", "Проверить", CheckHotkeys));
+        PageHost.Content = ScrollContent(panel);
+        LocalizeCurrentPage();
+    }
+
+    private void StartRecording()
+    {
+        if (_isRecording || _finishingRecording) return;
+        if (_isTranscribing)
+        {
+            Dialogs.Info(this, "Запись", "Дождитесь завершения распознавания предыдущей записи.");
+            return;
+        }
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(_dataDirectory, "Audio"));
+            if (WaveIn.DeviceCount == 0) throw new InvalidOperationException(Loc.T("Windows не обнаружила устройство записи."));
+            if (_currentPage != "Голосовая студия") Navigate("Голосовая студия");
+            _selectedMicrophoneIndex = Math.Clamp(_selectedMicrophoneIndex, 0, WaveIn.DeviceCount - 1);
+            _activeAudioPath = Path.Combine(_dataDirectory, "Audio", $"{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.wav");
+            _capture = new WaveInEvent { DeviceNumber = _selectedMicrophoneIndex, WaveFormat = new WaveFormat(_sampleRate, 16, _channels), BufferMilliseconds = 100 };
+            _writer = new WaveFileWriter(_activeAudioPath, _capture.WaveFormat);
+            _captureStopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _capture.DataAvailable += Capture_DataAvailable;
+            _capture.RecordingStopped += Capture_RecordingStopped;
+            _recordedSeconds = 0;
+            _recordingStarted = DateTime.Now;
+            var foreground = GetForegroundWindow();
+            _targetWindow = IsExternalWindow(foreground) ? foreground : _lastExternalWindow;
+            _lastRecordedWindow = _targetWindow;
+            _targetFocusChanged = false;
+            _currentTranscript = "Говорите в микрофон — русская речь распознаётся локально после остановки записи.";
+            if (_liveTranscript is not null) _liveTranscript.Text = Loc.T(_currentTranscript);
+            _capture.StartRecording();
+            _isRecording = true; _isPaused = false; _recordingTimer.Start();
+            _levelBar?.SetCurrentValue(System.Windows.Controls.Primitives.RangeBase.ValueProperty, 0d);
+            UpdateStudioState();
+            _floatingWindow?.SetTranscript(Loc.T(_currentTranscript));
+            if (_trayIcon is not null) _trayIcon.ShowBalloonTip(1800, "VoiceDesk Studio", Loc.T("Идёт запись с микрофона."), System.Windows.Forms.ToolTipIcon.Info);
+        }
+        catch (Exception exception)
+        {
+            try { _capture?.StopRecording(); } catch { }
+            _capture?.Dispose(); _capture = null;
+            _writer?.Dispose(); _writer = null;
+            _captureStopped = null;
+            _isRecording = false; _isPaused = false; _recordingTimer.Stop();
+            if (_activeAudioPath is not null && File.Exists(_activeAudioPath)) File.Delete(_activeAudioPath);
+            _activeAudioPath = null;
+            UpdateStudioState();
+            Dialogs.Warn(this, "Проблема с микрофоном", Loc.F("Не удалось начать запись. Проверьте разрешение Windows на доступ к микрофону.\n\n{0}", exception.Message));
+        }
+    }
+
+    private void BeginTranscription(DictationSession session, bool fromRecording)
+    {
+        if (session.AudioPath is null || !File.Exists(session.AudioPath))
+        {
+            Dialogs.Warn(this, "Распознавание речи", "Аудиофайл записи не найден — распознавание невозможно.");
+            return;
+        }
+        _isTranscribing = true;
+        _transcriptionSession = session;
+        _transcriptionFromRecording = fromRecording;
+        _currentTranscript = fromRecording ? "Запись сохранена. Распознавание речи выполняется локально…" : "Распознавание сохранённого аудио выполняется локально…";
+        if (_liveTranscript is not null) _liveTranscript.Text = Loc.T(_currentTranscript);
+        _floatingWindow?.SetTranscript(Loc.T(_currentTranscript));
+        UpdateStudioState();
+
+        var audioPath = session.AudioPath;
+        var task = Task.Run(() => _speech.Transcribe(audioPath));
+        _transcriptionTask = task;
+        _ = ObserveTranscriptionAsync(task, session, fromRecording);
+    }
+
+    private async Task ObserveTranscriptionAsync(Task<SpeechRecognitionOutcome> task, DictationSession session, bool fromRecording)
+    {
+        try
+        {
+            var outcome = await task.ConfigureAwait(true);
+            if (ReferenceEquals(_transcriptionTask, task)) ApplyTranscription(session, outcome, null, fromRecording);
+        }
+        catch (Exception exception)
+        {
+            if (ReferenceEquals(_transcriptionTask, task)) ApplyTranscription(session, null, exception, fromRecording);
+        }
+    }
+
+    private void ApplyTranscription(DictationSession session, SpeechRecognitionOutcome? outcome, Exception? error, bool fromRecording)
+    {
+        _transcriptionTask = null;
+        _transcriptionSession = null;
+        _isTranscribing = false;
+        var copy = _copyAfterTranscription;
+        _copyAfterTranscription = false;
+        var autoInsert = fromRecording && _autoInsert;
+        var hasText = outcome is not null && !string.IsNullOrWhiteSpace(outcome.Text);
+
+        if (hasText)
+        {
+            var processed = ProcessTranscript(outcome!.Text, final: true);
+            session.Title = FirstWords(processed, 7);
+            session.OriginalText = outcome.Text;
+            session.EditedText = processed;
+            session.Engine = _speech.EngineName;
+            session.Segments = outcome.Segments.ToList();
+            session.DurationSeconds = outcome.DurationSeconds;
+            session.UpdatedAt = DateTime.Now;
+            SaveData();
+            if (copy) CopyToClipboard(processed);
+            if (autoInsert) InsertTranscript(processed);
+            if (_editorSession == session && _editor is not null) _editor.Text = processed;
+            _currentTranscript = processed;
+            if (_trayIcon is not null) _trayIcon.ShowBalloonTip(1600, "VoiceDesk Studio", Loc.T("Расшифровка готова."), System.Windows.Forms.ToolTipIcon.Info);
+            if (fromRecording && _autoPlayLatest && _currentPage == "Голосовая студия") PlayAudio(session);
+        }
+        else
+        {
+            session.Engine = _speech.EngineName;
+            if (outcome is not null)
+            {
+                session.DurationSeconds = outcome.DurationSeconds;
+                session.Segments = outcome.Segments.ToList();
+            }
+            session.UpdatedAt = DateTime.Now;
+            SaveData();
+            _currentTranscript = error is not null
+                ? Loc.T("Аудио и сессия сохранены, но распознавание не удалось:") + " " + error.Message
+                : Loc.T("Аудио и сессия сохранены. Речь в записи не распознана — проверьте микрофон и попробуйте сказать фразу ближе к нему.");
+            if (_trayIcon is not null) _trayIcon.ShowBalloonTip(1800, "VoiceDesk Studio", Loc.T(error is not null ? "Ошибка распознавания речи." : "Речь в записи не распознана."), System.Windows.Forms.ToolTipIcon.Warning);
+        }
+        _lastRecordedWindow = IntPtr.Zero;
+        UpdateStudioState();
+        _floatingWindow?.SetTranscript(Loc.T(_currentTranscript));
+        if (copy && hasText) FloatingStatus("✓  Текст скопирован");
+        RefreshAfterTranscription();
+    }
+
+    private void RefreshAfterTranscription()
+    {
+        switch (_currentPage)
+        {
+            case "Главная": ShowDashboard(); break;
+            case "Голосовая студия": ShowStudio(); break;
+            case "История диктовок": ShowHistory(); break;
+            case "Статистика": ShowStatistics(); break;
+        }
+    }
+
+    private void RetranscribeSession(DictationSession session)
+    {
+        if (_isTranscribing || _isRecording || _finishingRecording)
+        {
+            Dialogs.Info(this, "Распознавание речи", "Дождитесь завершения текущей записи или распознавания.");
+            return;
+        }
+        if (session.AudioPath is null || !File.Exists(session.AudioPath))
+        {
+            Dialogs.Warn(this, "Распознавание речи", "Аудиофайл этой сессии не найден.");
+            return;
+        }
+        _copyAfterTranscription = false;
+        Navigate("Голосовая студия");
+        BeginTranscription(session, fromRecording: false);
+    }
+
+    private string ProcessTranscript(string text, bool final)
+    {
+        text = text.Trim();
+        foreach (var entry in _dictionary.Select(line => line.Split("=>", 2, StringSplitOptions.TrimEntries)).Where(parts => parts.Length == 2 && parts[0].Length > 0))
+            text = Regex.Replace(text, $@"\b{Regex.Escape(entry[0])}\b", entry[1], RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        if (_removeFillers && final)
+            text = Regex.Replace(text, @"\b(ээ+|эм+|ну|как бы|в общем)\b[, ]*", "", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        if (_normalizePunctuation)
+            text = Regex.Replace(text, @"\s+([,.;:!?])", "$1").Trim();
+        return CapitalizeSentences(Regex.Replace(text, @"\s+", " ").Trim());
+    }
+
+    private static string CapitalizeSentences(string text) =>
+        Regex.Replace(text, @"(^|[.!?]\s+|\n\s*)(\p{Ll})", match => match.Groups[1].Value + char.ToUpperInvariant(match.Groups[2].Value[0]));
+
+    private void Capture_DataAvailable(object? sender, WaveInEventArgs e)
+    {
+        if (_isPaused) return;
+        _writer?.Write(e.Buffer, 0, e.BytesRecorded);
+        long total = 0;
+        for (var index = 0; index < e.BytesRecorded - 1; index += 2)
+        {
+            var sample = (short)(e.Buffer[index] | (e.Buffer[index + 1] << 8));
+            total += (long)sample * sample;
+        }
+        var sampleCount = e.BytesRecorded / 2;
+        var rms = sampleCount > 0 ? Math.Sqrt(total / (double)sampleCount) / short.MaxValue : 0;
+        _lastMicrophoneLevel = (int)Math.Clamp(rms * 300, 0, 100);
+        _waveformLevels.Add(rms);
+        if (_waveformLevels.Count > 64) _waveformLevels.RemoveAt(0);
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_levelBar is not null) _levelBar.Value = _lastMicrophoneLevel;
+            if (_recordingWaveform is not null) _recordingWaveform.Value = _lastMicrophoneLevel;
+            if (_levelLabel is not null) _levelLabel.Text = rms < 0.008 ? Loc.T("Тишина или очень тихий сигнал") : Loc.F("Входящий сигнал  ·  {0}%", (int)(rms * 1000));
+        });
+    }
+
+    private void Capture_RecordingStopped(object? sender, StoppedEventArgs e)
+    {
+        _writer?.Dispose(); _writer = null;
+        _captureStopped?.TrySetResult();
+        if (e.Exception is not null) Dispatcher.BeginInvoke(() => Dialogs.Warn(this, "Ошибка аудиозаписи", Loc.F("Ошибка аудиозаписи: {0}", e.Exception.Message)));
+    }
+
+    private void ToggleRecording()
+    {
+        if (!_isRecording) { StartRecording(); return; }
+        if (!_isPaused)
+        {
+            _isPaused = true; _recordingTimer.Stop();
+        }
+        else
+        {
+            try { _isPaused = false; _recordingTimer.Start(); }
+            catch (Exception exception) { Dialogs.Warn(this, "Запись", Loc.F("Не удалось продолжить запись: {0}", exception.Message)); return; }
+        }
+        UpdateStudioState();
+    }
+
+    private async void StopRecording()
+    {
+        if (!_isRecording || _finishingRecording) return;
+        _finishingRecording = true;
+        _isRecording = false; _isPaused = false; _recordingTimer.Stop();
+        try
+        {
+            try { _capture?.StopRecording(); } catch { }
+            var captureStopped = _captureStopped?.Task;
+            if (captureStopped is { IsCompleted: false })
+            {
+                // WaveInEvent raises RecordingStopped asynchronously; wait for the WAV writer to be flushed.
+                await Task.WhenAny(captureStopped, Task.Delay(TimeSpan.FromSeconds(3)));
+            }
+        }
+        catch { }
+        _capture?.Dispose(); _capture = null;
+        _writer?.Dispose(); _writer = null;
+        _captureStopped = null;
+        var audioPath = _activeAudioPath;
+        _activeAudioPath = null;
+        try
+        {
+            if (audioPath is not null && File.Exists(audioPath))
+            {
+                var session = SaveSession("", audioPath);
+                BeginTranscription(session, fromRecording: true);
+                if (_currentPage == "Голосовая студия") ShowStudio();
+            }
+            else
+            {
+                UpdateStudioState();
+                if (_currentPage == "Голосовая студия") ShowStudio();
+                Dialogs.Warn(this, "Сохранение записи", "Не удалось сохранить аудиозапись: файл записи не найден.");
+            }
+        }
+        catch (Exception exception)
+        {
+            UpdateStudioState();
+            if (_currentPage == "Голосовая студия") ShowStudio();
+            Dialogs.Warn(this, "Сохранение записи", Loc.F("Не удалось сохранить сессию: {0}", exception.Message));
+        }
+        finally { _finishingRecording = false; }
+    }
+
+    private DictationSession SaveSession(string text, string? audioPath, List<TranscriptSegment>? segments = null, string? originalText = null)
+    {
+        var content = string.IsNullOrWhiteSpace(text) ? "" : text.Trim();
+        var duration = (int)(DateTime.Now - _recordingStarted).TotalSeconds;
+        if (audioPath is not null && File.Exists(audioPath))
+        {
+            using var reader = new WaveFileReader(audioPath);
+            duration = (int)reader.TotalTime.TotalSeconds;
+        }
+        var session = new DictationSession
+        {
+            Id = Guid.NewGuid().ToString("N"), Title = string.IsNullOrWhiteSpace(content) ? Loc.F("Голосовая заметка · {0}", $"{DateTime.Now:dd MMM, HH:mm}") : FirstWords(content, 7),
+            CreatedAt = DateTime.Now, EditedText = content, OriginalText = originalText ?? content,
+            DurationSeconds = duration,
+            AudioPath = audioPath, Engine = _speech.EngineName, SampleRate = _sampleRate,
+            Segments = segments ?? []
+        };
+        _sessions.Insert(0, session);
+        SaveData();
+        return session;
+    }
+
+    private void UpdateStudioState()
+    {
+        if (_recordingState is not null) _recordingState.Text = Loc.T(!_isRecording ? "○  Готово к записи" : _isPaused ? "Ⅱ  Пауза" : "●  Идёт запись");
+        if (_recordingState is not null) _recordingState.Foreground = !_isRecording ? Brush("Ink") : _isPaused ? Brush("Warning") : Brush("Accent");
+        if (_recordButton is not null) _recordButton.Content = Loc.T(!_isRecording ? "●  Начать диктовку" : _isPaused ? "▶  Продолжить" : "Ⅱ  Пауза");
+        if (_stopButton is not null) _stopButton.Content = Loc.T("■  Завершить и сохранить");
+        if (_levelBar is not null && !_isRecording) _levelBar.Value = 0;
+        if (_levelLabel is not null && !_isRecording) _levelLabel.Text = Loc.T("Ожидание сигнала");
+        _floatingWindow?.SetState(_isRecording, _isPaused, _isTranscribing);
+    }
+
+    private void UpdateRecordingClock()
+    {
+        _recordedSeconds++;
+        if (_recordingClock is not null) _recordingClock.Text = FormatDuration(_recordedSeconds);
+    }
+
+    private void RefreshMicrophoneStatus()
+    {
+        try
+        {
+            MicrophoneStatus.Text = WaveIn.DeviceCount > 0 ? $"●  {GetMicrophoneName()}" : Loc.T("○  Микрофон не найден");
+            MicrophoneStatus.Foreground = WaveIn.DeviceCount > 0 ? Brush("MutedInk") : Brush("Error");
+        }
+        catch { MicrophoneStatus.Text = Loc.T("○  Микрофон недоступен"); }
+    }
+
+    private static IReadOnlyList<string> GetMicrophoneNames()
+    {
+        try { return Enumerable.Range(0, WaveIn.DeviceCount).Select(index => WaveIn.GetCapabilities(index).ProductName).ToArray(); }
+        catch { return []; }
+    }
+
+    private int GetSelectedMicrophoneIndex() => WaveIn.DeviceCount == 0 ? -1 : Math.Clamp(_selectedMicrophoneIndex, 0, WaveIn.DeviceCount - 1);
+    private int SelectedMicrophoneIndex { set { _selectedMicrophoneIndex = value; SaveData(); } }
+    private string GetMicrophoneName()
+    {
+        var index = GetSelectedMicrophoneIndex();
+        return index >= 0 ? GetMicrophoneNames().ElementAtOrDefault(index) ?? Loc.T("Устройство записи недоступно") : Loc.T("Устройство записи не найдено");
+    }
+
+    private void EnsureFloatingWindow()
+    {
+        if (_floatingWindow is null) ToggleFloatingWindow();
+        else { _floatingWindow.Activate(); _floatingWindow.Topmost = true; }
+    }
+
+    private void ToggleFloatingWindow()
+    {
+        if (_floatingWindow is not null) { _floatingWindow.Close(); _floatingWindow = null; return; }
+        _floatingWindow = new FloatingWindow(StartRecording, ToggleRecording, StopRecording, StopAndCopyFromFloating, () => ShowFromTray(), () => Loc.T(_currentTranscript));
+        _floatingWindow.Closed += (_, _) => _floatingWindow = null;
+        _floatingWindow.SetState(_isRecording, _isPaused, _isTranscribing);
+        _floatingWindow.SetTranscript(Loc.T(_currentTranscript));
+        _floatingWindow.Show();
+    }
+
+    private void ExportSelectedSession()
+    {
+        if (_sessions.Count == 0) { Dialogs.Info(this, "Экспорт", "История пока пуста — экспортировать нечего."); return; }
+        var picker = new AppDialog(this, "Экспорт сессии", 470);
+        picker.Body.Children.Add(new TextBlock { Text = "Выберите диктовку для экспорта", FontSize = 13, FontWeight = FontWeights.SemiBold });
+        picker.Body.Children.Add(DialogUi.MutedText("Далее откроется окно сохранения: текст, JSON, архив сессии с аудио или отдельный WAV-файл.", 4));
+        var selector = new System.Windows.Controls.ComboBox
+        {
+            ItemsSource = _sessions.ToList(),
+            DisplayMemberPath = nameof(DictationSession.Title),
+            SelectedIndex = 0,
+            Margin = new Thickness(0, 12, 0, 2),
+            MinWidth = 380
+        };
+        AutomationProperties.SetName(selector, "Диктовка для экспорта");
+        picker.Body.Children.Add(selector);
+        var cancel = DialogUi.SecondaryButton("Отмена");
+        cancel.IsCancel = true;
+        cancel.Click += (_, _) => picker.Close();
+        var confirm = DialogUi.PrimaryButton("Выбрать файл…");
+        confirm.IsDefault = true;
+        confirm.Click += (_, _) => picker.Accept();
+        picker.Footer.Children.Add(cancel);
+        picker.Footer.Children.Add(confirm);
+        if (!picker.ShowModal() || selector.SelectedItem is not DictationSession session) return;
+
+        var dialog = new SaveFileDialog
+        {
+            Title = Loc.T("Сохранить экспорт"),
+            Filter = Loc.T("Текстовый файл (*.txt)|*.txt|JSON (*.json)|*.json|Архив сессии (*.zip)|*.zip|Аудиофайл WAV (*.wav)|*.wav"),
+            FileName = $"VoiceDesk_{DateTime.Now:yyyyMMdd-HHmmss}.txt"
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        try
+        {
+            if (dialog.FilterIndex == 2) File.WriteAllText(dialog.FileName, JsonSerializer.Serialize(session, JsonOptions));
+            else if (dialog.FilterIndex == 3) ExportSessionArchive(session, dialog.FileName);
+            else if (dialog.FilterIndex == 1) File.WriteAllText(dialog.FileName, session.EditedText);
+            else if (dialog.FilterIndex == 4 && session.AudioPath is not null && File.Exists(session.AudioPath)) File.Copy(session.AudioPath, dialog.FileName, overwrite: true);
+            else if (dialog.FilterIndex == 4) Dialogs.Info(this, "Экспорт", "У сессии нет сохранённого аудиофайла.");
+        }
+        catch (Exception exception)
+        {
+            Dialogs.Warn(this, "Экспорт", Loc.F("Не удалось сохранить файл.\n\n{0}", exception.Message));
+        }
+    }
+
+    private static void ExportSessionArchive(DictationSession session, string outputPath)
+    {
+        using var archive = ZipFile.Open(outputPath, ZipArchiveMode.Create);
+        var metadata = new { session.Id, session.Title, session.CreatedAt, session.DurationSeconds, session.Engine, session.SampleRate, AudioFile = session.AudioPath is null ? null : Path.GetFileName(session.AudioPath), WordCount = CountWords(session.EditedText) };
+        WriteArchiveText(archive, "VoiceDesk_Session/metadata.json", JsonSerializer.Serialize(metadata, JsonOptions));
+        WriteArchiveText(archive, "VoiceDesk_Session/transcript/original.txt", session.OriginalText);
+        WriteArchiveText(archive, "VoiceDesk_Session/transcript/edited.txt", session.EditedText);
+        WriteArchiveText(archive, "VoiceDesk_Session/transcript/transcript.json", JsonSerializer.Serialize(new { session.Id, session.Title, session.CreatedAt, session.UpdatedAt, session.DurationSeconds, session.Engine, session.SampleRate, session.Segments, session.OriginalText, session.EditedText }, JsonOptions));
+        if (session.AudioPath is not null && File.Exists(session.AudioPath)) archive.CreateEntryFromFile(session.AudioPath, "VoiceDesk_Session/audio/recording.wav", CompressionLevel.NoCompression);
+    }
+
+    private static void WriteArchiveText(ZipArchive archive, string name, string content)
+    {
+        var entry = archive.CreateEntry(name, CompressionLevel.Optimal);
+        using var writer = new StreamWriter(entry.Open(), new System.Text.UTF8Encoding(false));
+        writer.Write(content);
+    }
+
+    private void SaveEditorText()
+    {
+        if (_editor is null) return;
+        var dialog = new SaveFileDialog { Filter = Loc.T("Текст (*.txt)|*.txt|Markdown (*.md)|*.md|JSON (*.json)|*.json"), FileName = "VoiceDesk_note.txt" };
+        if (dialog.ShowDialog() != true) return;
+        if (dialog.FilterIndex == 3) File.WriteAllText(dialog.FileName, JsonSerializer.Serialize(new { Text = _editor.Text, WordCount = CountWords(_editor.Text), ExportedAt = DateTime.Now }, JsonOptions));
+        else if (_editorSession is not null && _editorSession.AudioPath is not null && File.Exists(_editorSession.AudioPath)) ExportSessionArchive(_editorSession, dialog.FileName);
+        else File.WriteAllText(dialog.FileName, _editor.Text);
+    }
+
+    private void FlushEditorDraft()
+    {
+        if (_editorSaveTimer.IsEnabled) SaveEditorDraft();
+    }
+
+    private void SaveEditorDraft()
+    {
+        _editorSaveTimer.Stop();
+        if (_editor is null) return;
+        var text = _editor.Text;
+        if (_editorSession is null)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return;
+            _editorSession = new DictationSession { Id = Guid.NewGuid().ToString("N"), Title = FirstWords(text, 7), CreatedAt = DateTime.Now, OriginalText = text, Engine = "Текстовый редактор" };
+            _sessions.Insert(0, _editorSession);
+        }
+        var editorCreated = string.Equals(_editorSession.Engine, "Текстовый редактор", StringComparison.Ordinal);
+        if (editorCreated)
+            _editorSession.Title = string.IsNullOrWhiteSpace(text) ? Loc.F("Текстовая заметка · {0}", $"{DateTime.Now:dd MMM, HH:mm}") : FirstWords(text, 7);
+        else if (string.IsNullOrWhiteSpace(_editorSession.Title))
+            _editorSession.Title = FirstWords(text, 7);
+        _editorSession.EditedText = text;
+        _editorSession.UpdatedAt = DateTime.Now;
+        SaveData();
+    }
+
+    private void Editor_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (_editor is null) return;
+        if (e.Key == System.Windows.Input.Key.F3 && System.Windows.Clipboard.ContainsText())
+        {
+            _editor.SelectedText = System.Windows.Clipboard.GetText();
+            e.Handled = true;
+        }
+    }
+
+    private void ImportEditorText()
+    {
+        var dialog = new OpenFileDialog { Filter = Loc.T("Текст и Markdown (*.txt;*.md)|*.txt;*.md|Все файлы (*.*)|*.*") };
+        if (dialog.ShowDialog() != true) return;
+        var content = File.ReadAllText(dialog.FileName);
+        if (PageHost.Content is not Grid editorGrid || FindVisualChildren<TextBox>(editorGrid).FirstOrDefault() is not { } editor)
+        {
+            var currentPage = _currentPage;
+            _currentPage = "Текстовый редактор";
+            ShowEditor(content);
+            _currentPage = currentPage;
+            return;
+        }
+        editor.Text = content;
+    }
+
+    private void ExportEditorText()
+    {
+        if (_editor is null) return;
+        var dialog = new SaveFileDialog { Filter = Loc.T("Текст (*.txt)|*.txt|Markdown (*.md)|*.md|JSON (*.json)|*.json|Полный архив сессии (*.zip)|*.zip"), FileName = "VoiceDesk_note.txt" };
+        if (dialog.ShowDialog() != true) return;
+        if (dialog.FilterIndex == 4 && _editorSession is not null) ExportSessionArchive(_editorSession, dialog.FileName);
+        else if (dialog.FilterIndex == 4) File.WriteAllText(dialog.FileName + ".txt", _editor.Text);
+        else if (dialog.FilterIndex == 3) File.WriteAllText(dialog.FileName, JsonSerializer.Serialize(new { Text = _editor.Text, WordCount = CountWords(_editor.Text), ExportedAt = DateTime.Now }, JsonOptions));
+        else File.WriteAllText(dialog.FileName, _editor.Text);
+    }
+
+    private void PlayAudio(DictationSession session)
+    {
+        if (session.AudioPath is null || !File.Exists(session.AudioPath)) return;
+        if (_audioPlayerWindow is not null) { try { _audioPlayerWindow.Close(); } catch { } _audioPlayerWindow = null; }
+        if (_audioPlayer is not null) { try { _audioPlayer.Close(); } catch { } _audioPlayer = null; }
+
+        var player = new MediaPlayer();
+        _audioPlayer = player;
+        var playerWindow = new PlayerWindow(this, string.IsNullOrWhiteSpace(session.Title) ? Loc.T("Прослушивание записи") : session.Title, 490);
+        _audioPlayerWindow = playerWindow;
+
+        var content = new StackPanel();
+        var progress = new Slider
+        {
+            Minimum = 0,
+            Maximum = Math.Max(1, session.DurationSeconds),
+            Margin = new Thickness(0, 4, 0, 12),
+            IsMoveToPointEnabled = true
+        };
+        AutomationProperties.SetName(progress, "Позиция воспроизведения");
+        content.Children.Add(progress);
+
+        var controlRow = new DockPanel { LastChildFill = true };
+        var clock = new TextBlock
+        {
+            Text = $"00:00 / {FormatDuration(session.DurationSeconds)}",
+            FontSize = 12,
+            Foreground = Brush("MutedInk"),
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(12, 0, 2, 0)
+        };
+        DockPanel.SetDock(clock, Dock.Right);
+        controlRow.Children.Add(clock);
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal };
+        var play = new Button { Content = Loc.T("Ⅱ  Пауза"), Style = (Style)FindResource("PrimaryButton"), MinWidth = 122 };
+        var speed = new System.Windows.Controls.ComboBox
+        {
+            ItemsSource = new[] { "0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×" },
+            SelectedIndex = 2,
+            Width = 88,
+            Margin = new Thickness(8, 0, 0, 0)
+        };
+        AutomationProperties.SetName(speed, "Скорость воспроизведения");
+        buttons.Children.Add(play);
+        buttons.Children.Add(speed);
+        controlRow.Children.Add(buttons);
+        content.Children.Add(controlRow);
+
+        var segmentButtons = new List<Button>();
+        if (session.Segments.Count > 0)
+        {
+            content.Children.Add(new TextBlock
+            {
+                Text = "ФРАГМЕНТЫ ЗАПИСИ",
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Brush("MutedInk"),
+                Margin = new Thickness(2, 16, 0, 7)
+            });
+            var segmentList = new StackPanel { Margin = new Thickness(4, 2, 4, 4) };
+            foreach (var segment in session.Segments)
+            {
+                var jump = new Button
+                {
+                    Content = $"{FormatDuration((int)segment.StartSeconds)}   {FirstWords(segment.Text, 12)}",
+                    Style = (Style)FindResource("NavButton"),
+                    FontSize = 12,
+                    Padding = new Thickness(10, 7, 10, 7),
+                    MinHeight = 32,
+                    Margin = new Thickness(0, 1, 0, 1),
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Left
+                };
+                jump.Click += (_, _) =>
+                {
+                    if (!ReferenceEquals(_audioPlayer, player)) return;
+                    player.Position = TimeSpan.FromSeconds(Math.Min(Math.Max(0, segment.StartSeconds), Math.Max(0, session.DurationSeconds)));
+                    player.Play();
+                    play.Content = Loc.T("Ⅱ  Пауза");
+                };
+                segmentButtons.Add(jump);
+                segmentList.Children.Add(jump);
+            }
+            var segmentCard = new Border
+            {
+                Background = Brush("SoftSurface"),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(4),
+                MaxHeight = 230,
+                Child = new ScrollViewer { Content = segmentList, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled }
+            };
+            content.Children.Add(segmentCard);
+        }
+
+        playerWindow.Body.Children.Add(content);
+        playerWindow.Body.Margin = new Thickness(22, 6, 22, 20);
+
+        var movingSlider = false;
+        progress.AddHandler(System.Windows.Controls.Primitives.Thumb.DragStartedEvent, new System.Windows.Controls.Primitives.DragStartedEventHandler((_, _) => movingSlider = true));
+        progress.AddHandler(System.Windows.Controls.Primitives.Thumb.DragCompletedEvent, new System.Windows.Controls.Primitives.DragCompletedEventHandler((_, _) =>
+        {
+            movingSlider = false;
+            if (ReferenceEquals(_audioPlayer, player)) player.Position = TimeSpan.FromSeconds(progress.Value);
+        }));
+        progress.ValueChanged += (_, _) =>
+        {
+            if (movingSlider && ReferenceEquals(_audioPlayer, player))
+                clock.Text = $"{FormatDuration((int)progress.Value)} / {FormatDuration(session.DurationSeconds)}";
+        };
+        play.Click += (_, _) =>
+        {
+            if (!ReferenceEquals(_audioPlayer, player)) return;
+            var pauseLabel = Loc.T("Ⅱ  Пауза");
+            if (player.CanPause && Equals(play.Content, pauseLabel)) { player.Pause(); play.Content = Loc.T("▶  Продолжить"); }
+            else { player.Play(); play.Content = pauseLabel; }
+        };
+        speed.SelectionChanged += (_, _) =>
+        {
+            if (ReferenceEquals(_audioPlayer, player))
+                player.SpeedRatio = speed.SelectedIndex switch { 0 => 0.5, 1 => 0.75, 3 => 1.25, 4 => 1.5, 5 => 2, _ => 1 };
+        };
+        player.MediaOpened += (_, _) => { if (ReferenceEquals(_audioPlayer, player)) player.Play(); };
+        player.MediaEnded += (_, _) => Dispatcher.BeginInvoke(() => { if (ReferenceEquals(_audioPlayer, player)) playerWindow.Close(); });
+        player.MediaFailed += (_, args) => Dispatcher.BeginInvoke(() =>
+        {
+            if (!ReferenceEquals(_audioPlayer, player)) return;
+            playerWindow.Close();
+            Dialogs.Warn(this, "Воспроизведение", Loc.F("Не удалось воспроизвести запись: {0}", args.ErrorException?.Message));
+        });
+
+        var progressTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        progressTimer.Tick += (_, _) =>
+        {
+            if (!ReferenceEquals(_audioPlayer, player)) { progressTimer.Stop(); return; }
+            if (!movingSlider) progress.Value = player.Position.TotalSeconds;
+            clock.Text = $"{FormatDuration((int)player.Position.TotalSeconds)} / {FormatDuration(session.DurationSeconds)}";
+            if (segmentButtons.Count > 0)
+            {
+                var position = player.Position.TotalSeconds;
+                var activeIndex = session.Segments.FindIndex(segment => position >= segment.StartSeconds && position <= segment.EndSeconds);
+                for (var index = 0; index < segmentButtons.Count; index++)
+                {
+                    var active = index == activeIndex;
+                    segmentButtons[index].Background = active ? Brush("AccentSoft") : Brushes.Transparent;
+                    segmentButtons[index].Foreground = active ? Brush("Accent") : Brush("Ink");
+                }
+            }
+        };
+        progressTimer.Start();
+        playerWindow.Closed += (_, _) =>
+        {
+            progressTimer.Stop();
+            if (ReferenceEquals(_audioPlayer, player)) { try { player.Close(); } catch { } _audioPlayer = null; }
+            if (ReferenceEquals(_audioPlayerWindow, playerWindow)) _audioPlayerWindow = null;
+        };
+        player.Open(new Uri(session.AudioPath));
+        playerWindow.Show();
+    }
+
+    private void RemoveSessionAudio(DictationSession session)
+    {
+        if (!Dialogs.Confirm(this, "Удалить аудио", "Удалить оригинальную аудиозапись? Текст сессии останется доступен.", "Удалить аудио", "Отмена")) return;
+        if (session.AudioPath is not null && File.Exists(session.AudioPath)) File.Delete(session.AudioPath);
+        session.AudioPath = null;
+        SaveData();
+        Navigate("История диктовок");
+    }
+
+    private void InsertTranscript(string transcript)
+    {
+        if (_lastRecordedWindow == IntPtr.Zero || !IsWindow(_lastRecordedWindow))
+        {
+            System.Windows.Clipboard.SetText(transcript);
+            Dialogs.Info(this, "Вставка текста", "Целевое окно недоступно. Расшифровка скопирована в буфер обмена.");
+            return;
+        }
+        if (_targetFocusChanged || GetForegroundWindow() != _lastRecordedWindow)
+        {
+            System.Windows.Clipboard.SetText(transcript);
+            Dialogs.Info(this, "Фокус изменился", "Активное окно изменилось во время диктовки. Текст скопирован в буфер обмена и не вставлен в другое приложение.");
+            return;
+        }
+
+        ClipboardDataObject? previousClipboard = null;
+        try
+        {
+            previousClipboard = System.Windows.Clipboard.GetDataObject();
+            System.Windows.Clipboard.SetText(transcript);
+            var ownSequence = GetClipboardSequenceNumber();
+            NativeInput Key(ushort code, bool release = false) => new() { Type = InputKeyboard, Data = new NativeInputUnion { Keyboard = new KeyboardInput { VirtualKey = code, Flags = release ? KeyEventKeyUp : 0 } } };
+            NativeInput[] events = [Key(VkControl), Key(VkV), Key(VkV, true), Key(VkControl, true)];
+            if (SendInput((uint)events.Length, events, Marshal.SizeOf<NativeInput>()) != events.Length)
+                throw new InvalidOperationException(Loc.T("Windows не приняла команду вставки."));
+            if (previousClipboard is not null)
+            {
+                var restoreTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
+                restoreTimer.Tick += (_, _) =>
+                {
+                    restoreTimer.Stop();
+                    try
+                    {
+                        if (GetClipboardSequenceNumber() == ownSequence) System.Windows.Clipboard.SetDataObject(previousClipboard, true);
+                    }
+                    catch (ExternalException) { }
+                };
+                restoreTimer.Start();
+            }
+        }
+        catch (Exception exception)
+        {
+            System.Windows.Clipboard.SetText(transcript);
+            Dialogs.Warn(this, "Вставка текста", Loc.F("Автоматическая вставка не удалась. Текст скопирован в буфер обмена.\n\n{0}", exception.Message));
+        }
+    }
+
+    private void ImportDictionary(StackPanel panel, TextBox input)
+    {
+        var dialog = new OpenFileDialog { Filter = Loc.T("Текстовый файл (*.txt)|*.txt") };
+        if (dialog.ShowDialog() != true) return;
+        foreach (var word in File.ReadAllLines(dialog.FileName).Select(line => line.Trim()).Where(line => line.Length > 0)) if (!_dictionary.Contains(word)) _dictionary.Add(word);
+        SaveData(); RenderDictionary(panel, input);
+    }
+
+    private void ExportDictionary()
+    {
+        var dialog = new SaveFileDialog { Filter = Loc.T("Текст (*.txt)|*.txt|JSON (*.json)|*.json"), FileName = "VoiceDesk_dictionary.txt" };
+        if (dialog.ShowDialog() != true) return;
+        if (dialog.FilterIndex == 2) File.WriteAllText(dialog.FileName, JsonSerializer.Serialize(_dictionary, JsonOptions));
+        else File.WriteAllLines(dialog.FileName, _dictionary);
+    }
+
+    private async void CheckSpeechEngine()
+    {
+        if (!_speech.IsModelAvailable)
+        {
+            Dialogs.Warn(this, "Распознавание речи", Loc.F("Файлы модели распознавания речи не найдены.\n\nОжидаемая папка:\n{0}\n\nПереустановите VoiceDesk Studio.", _speech.ModelDirectory));
+            return;
+        }
+        try
+        {
+            Cursor = Cursors.Wait;
+            await _speech.PreloadAsync();
+            if (!_speech.IsLoaded)
+            {
+                Dialogs.Warn(this, "Распознавание речи", Loc.F("Не удалось загрузить модель распознавания речи.\n\n{0}", _speech.LoadError ?? Loc.T("Неизвестная ошибка")));
+                return;
+            }
+            Dialogs.Info(this, "Распознавание речи", Loc.F("Модель распознавания речи готова к работе.\n\nДвижок: {0}\nМодель: {1}\nПапка модели: {2}", _speech.EngineName, _speech.ModelDisplayName, _speech.ModelDirectory));
+        }
+        finally { Cursor = Cursors.Arrow; }
+    }
+
+    private static bool IsStartupEnabled()
+    {
+        using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", writable: false);
+        return key?.GetValue("VoiceDeskStudio") is string;
+    }
+
+    private void ToggleStartup()
+    {
+        using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
+        if (IsStartupEnabled()) key.DeleteValue("VoiceDeskStudio", throwOnMissingValue: false);
+        else
+        {
+            var executable = Environment.ProcessPath;
+            if (executable is null) return;
+            key.SetValue("VoiceDeskStudio", $"\"{executable}\" --minimized");
+        }
+        ShowSettings();
+    }
+
+    private void CheckHotkeys()
+    {
+        var handle = new WindowInteropHelper(this).Handle;
+        // Release our own shortcuts first so the check reports conflicts with other apps, not with VoiceDesk itself.
+        foreach (var id in _hotkeyRegistrations.ToList()) UnregisterHotKey(handle, id);
+        _hotkeyRegistrations.Clear();
+        var spaceAvailable = false;
+        var enterAvailable = false;
+        var alternateAvailable = false;
+        try
+        {
+            spaceAvailable = RegisterHotKey(handle, HotkeyCheckId, ModControl | ModShift, VkSpace);
+            if (spaceAvailable) UnregisterHotKey(handle, HotkeyCheckId);
+            enterAvailable = RegisterHotKey(handle, FinishHotkeyCheckId, ModControl | ModShift, VkEnter);
+            if (enterAvailable) UnregisterHotKey(handle, FinishHotkeyCheckId);
+            alternateAvailable = RegisterHotKey(handle, FinishHotkeyCheckId, ModControl | ModAlt, VkEnter);
+            if (alternateAvailable) UnregisterHotKey(handle, FinishHotkeyCheckId);
+
+            var available = Loc.T("доступно");
+            var busy = Loc.T("занято другим приложением");
+            var report = $"Ctrl + Shift + Space: {(spaceAvailable ? available : busy)}\nCtrl + Shift + Enter: {(enterAvailable ? available : busy)}\nCtrl + Alt + Enter: {(alternateAvailable ? available : busy)}";
+            if (spaceAvailable && (enterAvailable || alternateAvailable)) Dialogs.Info(this, "Проверка горячих клавиш", report);
+            else Dialogs.Warn(this, "Проверка горячих клавиш", report);
+        }
+        finally
+        {
+            if (RegisterHotKey(handle, HotkeyId, ModControl | ModShift, VkSpace)) _hotkeyRegistrations.Add(HotkeyId);
+            if (RegisterHotKey(handle, FinishHotkeyId, ModControl | ModShift, VkEnter) || RegisterHotKey(handle, FinishHotkeyId, ModControl | ModAlt, VkEnter)) _hotkeyRegistrations.Add(FinishHotkeyId);
+        }
+    }
+
+    private bool IsHotkeyRegistered(int id) => _hotkeyRegistrations.Contains(id);
+
+    private void ToggleTheme()
+    {
+        _darkTheme = !_darkTheme;
+        var colors = _darkTheme
+            ? new[] { Color.FromRgb(27, 31, 38), Color.FromRgb(35, 40, 48), Color.FromRgb(30, 35, 43), Color.FromRgb(238, 242, 247), Color.FromRgb(160, 171, 186), Color.FromRgb(82, 140, 255), Color.FromRgb(58, 66, 77), Color.FromRgb(42, 49, 60), Color.FromRgb(230, 156, 52), Color.FromRgb(240, 98, 98), Color.FromRgb(48, 56, 68), Color.FromRgb(36, 51, 78) }
+            : new[] { Color.FromRgb(243, 245, 248), Color.FromRgb(255, 255, 255), Color.FromRgb(248, 249, 251), Color.FromRgb(23, 35, 51), Color.FromRgb(113, 128, 150), Color.FromRgb(37, 99, 235), Color.FromRgb(228, 233, 240), Color.FromRgb(238, 242, 247), Color.FromRgb(217, 119, 6), Color.FromRgb(220, 38, 38), Color.FromRgb(238, 243, 250), Color.FromRgb(233, 240, 253) };
+        string[] keys = ["WindowBackground", "Surface", "SidebarBackground", "Ink", "MutedInk", "Accent", "Border", "SoftSurface", "Warning", "Error", "HoverSurface", "AccentSoft"];
+        for (var index = 0; index < keys.Length; index++)
+        {
+            // Palette brushes can be sealed by WPF once they have been used by a style,
+            // so replace the resource entries instead of mutating a possibly frozen brush.
+            var brush = new SolidColorBrush(colors[index]);
+            Application.Current.Resources[keys[index]] = brush;
+            Resources[keys[index]] = brush;
+        }
+        Background = Brush("WindowBackground"); Foreground = Brush("Ink");
+        UpdateWindowChromeTheme();
+        SaveData();
+        Navigate(_currentPage);
+    }
+
+    private void UpdateWindowChromeTheme()
+    {
+        if (SystemParameters.HighContrast) return;
+        var light = !_darkTheme;
+        var caption = light ? Color.FromRgb(248, 249, 251) : Color.FromRgb(30, 35, 43);
+        var text = light ? Color.FromRgb(23, 35, 51) : Color.FromRgb(238, 242, 247);
+        var handle = new WindowInteropHelper(this).Handle;
+        if (handle != IntPtr.Zero) SetNativeCaption(handle, caption, text);
+    }
+
+    [DllImport("dwmapi.dll", EntryPoint = "DwmSetWindowAttribute")]
+    private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+
+    private static void SetNativeCaption(IntPtr window, Color caption, Color text)
+    {
+        const int darkModeAttribute = 20;
+        const int captionColorAttribute = 35;
+        const int textColorAttribute = 36;
+        var dark = caption.R < 128 ? 1 : 0;
+        var captionRef = unchecked((int)0xFFFFFFFE);
+        var textRef = unchecked((int)0xFFFFFFFE);
+        DwmSetWindowAttribute(window, darkModeAttribute, ref dark, sizeof(int));
+        DwmSetWindowAttribute(window, captionColorAttribute, ref captionRef, sizeof(int));
+        DwmSetWindowAttribute(window, textColorAttribute, ref textRef, sizeof(int));
+    }
+
+    public void ApplySavedTheme()
+    {
+        if (!_darkTheme) return;
+        _darkTheme = false;
+        ToggleTheme();
+    }
+
+    private void ForegroundWindowChanged(IntPtr hook, uint eventType, IntPtr window, int objectId, int childId, uint threadId, uint eventTime)
+    {
+        if (_isTranscribing && window == new WindowInteropHelper(this).Handle) return;
+        if (IsExternalWindow(window))
+        {
+            _lastExternalWindow = window;
+            if (_isRecording && window != _targetWindow) _targetFocusChanged = true;
+        }
+    }
+
+    private bool IsExternalWindow(IntPtr window)
+    {
+        if (window == IntPtr.Zero) return false;
+        GetWindowThreadProcessId(window, out var processId);
+        return processId != 0 && processId != (uint)Environment.ProcessId;
+    }
+
+    private static string FirstWords(string text, int count)
+    {
+        var words = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        return string.Join(' ', words.Take(count)) + (words.Length > count ? "…" : "");
+    }
+
+    private static string PreviewText(string? text, int maxLength = 170)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return "";
+        var flat = Regex.Replace(text, @"\s+", " ").Trim();
+        return flat.Length <= maxLength ? flat : flat[..maxLength].TrimEnd() + "…";
+    }
+
+    private static string Plural(int count, string one, string few, string many)
+    {
+        var mod100 = Math.Abs(count) % 100;
+        var mod10 = mod100 % 10;
+        if (mod100 is >= 11 and <= 14) return many;
+        return mod10 switch { 1 => one, 2 or 3 or 4 => few, _ => many };
+    }
+
+    private static string WordCountText(int count) => Loc.IsEnglish
+        ? $"{count:N0} {(count == 1 ? "word" : "words")}"
+        : $"{count:N0} {Plural(count, "слово", "слова", "слов")}";
+    private static string CharacterCountText(int count) => Loc.IsEnglish
+        ? $"{count:N0} {(count == 1 ? "character" : "characters")}"
+        : $"{count:N0} {Plural(count, "символ", "символа", "символов")}";
+    private static string ParagraphCountText(int count) => Loc.IsEnglish
+        ? $"{count:N0} {(count == 1 ? "paragraph" : "paragraphs")}"
+        : $"{count:N0} {Plural(count, "абзац", "абзаца", "абзацев")}";
+
+    private static int CountWords(string text) => text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
+    private static string FormatDuration(int seconds) => $"{Math.Max(0, seconds) / 60:00}:{Math.Max(0, seconds) % 60:00}";
+    private Brush Brush(string key) => (Brush)FindResource(key);
+    private static Brush ResBrush(string key) => (Brush)Application.Current.FindResource(key);
+    private static FontFamily ResFont(string key) => (FontFamily)Application.Current.FindResource(key);
+
+    private static Border Card() => new() { Background = ResBrush("Surface"), BorderBrush = ResBrush("Border"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(13), Padding = new Thickness(16) };
+    private static ContentControl ContentGrid() => new() { Background = Brushes.Transparent };
+    private static ScrollViewer ScrollContent(UIElement content) => new() { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+
+    private static Border EmptyState(string heading, string description)
+    {
+        var panel = new StackPanel { MaxWidth = 440, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(16, 26, 16, 26) };
+        var badge = new Border
+        {
+            Width = 42,
+            Height = 42,
+            CornerRadius = new CornerRadius(21),
+            Background = ResBrush("SoftSurface"),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(0, 0, 0, 12),
+            Child = new TextBlock
+            {
+                Text = "\uE81C",
+                FontFamily = ResFont("IconFont"),
+                FontSize = 16,
+                Foreground = ResBrush("Accent"),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+        };
+        panel.Children.Add(badge);
+        panel.Children.Add(new TextBlock { Text = Loc.T(heading), FontSize = 14, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center });
+        panel.Children.Add(new TextBlock { Text = Loc.T(description), FontSize = 12, LineHeight = 18, Foreground = ResBrush("MutedInk"), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 5, 0, 0) });
+        return new Border
+        {
+            Background = ResBrush("Surface"),
+            BorderBrush = ResBrush("Border"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(13),
+            Padding = new Thickness(20, 8, 20, 8),
+            Child = panel
+        };
+    }
+
+    private void AddStatCard(Panel parent, string title, string value, string detail, bool last = false)
+    {
+        var card = Card();
+        card.Margin = new Thickness(0, 0, last ? 0 : 12, 0);
+        card.Padding = new Thickness(18, 15, 18, 15);
+        var stack = new StackPanel();
+        stack.Children.Add(new TextBlock { Text = title, FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = ResBrush("MutedInk") });
+        stack.Children.Add(new TextBlock { Text = value, FontSize = 25, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 2) });
+        stack.Children.Add(new TextBlock { Text = detail, FontSize = 10.5, Foreground = ResBrush("MutedInk"), TextTrimming = TextTrimming.CharacterEllipsis });
+        card.Child = stack;
+        parent.Children.Add(card);
+    }
+
+    private Button ActionButton(string label, Action action, bool primary = false, Thickness? margin = null, bool compact = false, bool stretch = false)
+    {
+        var styleKey = primary ? (compact ? "SmallPrimaryButton" : "PrimaryButton") : (compact ? "CompactButton" : "BaseButton");
+        var button = new Button
+        {
+            Content = label,
+            Style = (Style)FindResource(styleKey),
+            Margin = margin ?? new Thickness(0, 0, 8, 0),
+            HorizontalAlignment = stretch ? HorizontalAlignment.Stretch : HorizontalAlignment.Left
+        };
+        if (stretch) button.HorizontalContentAlignment = HorizontalAlignment.Center;
+        button.Click += (_, _) => action();
+        return button;
+    }
+
+    private void AddQuickAction(Panel panel, string title, string detail, Action action)
+    {
+        var button = new Button
+        {
+            Style = (Style)FindResource("NavButton"),
+            Margin = new Thickness(0, 1, 0, 1),
+            Padding = new Thickness(10, 8, 10, 8),
+            HorizontalContentAlignment = HorizontalAlignment.Stretch
+        };
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var stack = new StackPanel();
+        stack.Children.Add(new TextBlock { Text = title, FontSize = 12.5, FontWeight = FontWeights.Medium });
+        stack.Children.Add(new TextBlock { Text = detail, FontSize = 10.5, Foreground = ResBrush("MutedInk"), Margin = new Thickness(0, 2, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis });
+        grid.Children.Add(stack);
+        var chevron = new TextBlock { Text = "\uE76C", FontFamily = ResFont("IconFont"), FontSize = 9, Foreground = ResBrush("MutedInk"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 2, 0) };
+        Grid.SetColumn(chevron, 1);
+        grid.Children.Add(chevron);
+        button.Content = grid;
+        AutomationProperties.SetName(button, title);
+        button.Click += (_, _) => action();
+        panel.Children.Add(button);
+    }
+
+    private UIElement SettingRowContent(string title, string detail, FrameworkElement trailing)
+    {
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var text = new StackPanel { Margin = new Thickness(0, 0, 16, 0), VerticalAlignment = VerticalAlignment.Center };
+        text.Children.Add(new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeights.SemiBold });
+        text.Children.Add(new TextBlock { Text = detail, FontSize = 11.5, LineHeight = 17, Foreground = ResBrush("MutedInk"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
+        grid.Children.Add(text);
+        trailing.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(trailing, 1);
+        grid.Children.Add(trailing);
+        return grid;
+    }
+
+    private Border SettingRow(string title, string detail, string buttonText, Action action)
+    {
+        var button = ActionButton(buttonText, action, margin: new Thickness(0));
+        var card = Card();
+        card.Padding = new Thickness(18, 14, 18, 14);
+        card.Margin = new Thickness(0, 14, 0, 0);
+        card.Child = SettingRowContent(title, detail, button);
+        return card;
+    }
+
+    private StackPanel SettingsGroup(string heading, params (string Title, string Detail, FrameworkElement Trailing)[] rows)
+    {
+        var group = new StackPanel { Margin = new Thickness(0, 0, 0, 20) };
+        group.Children.Add(new TextBlock { Text = heading, FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = ResBrush("MutedInk"), Margin = new Thickness(2, 0, 0, 8) });
+        var card = Card();
+        card.Padding = new Thickness(0);
+        var inner = new StackPanel();
+        for (var index = 0; index < rows.Length; index++)
+        {
+            var row = rows[index];
+            var cell = new Border { Padding = new Thickness(18, 14, 18, 14), Child = SettingRowContent(row.Title, row.Detail, row.Trailing) };
+            if (index < rows.Length - 1)
+            {
+                cell.BorderBrush = ResBrush("Border");
+                cell.BorderThickness = new Thickness(0, 0, 0, 1);
+            }
+            inner.Children.Add(cell);
+        }
+        card.Child = inner;
+        group.Children.Add(card);
+        return group;
+    }
+
+    private static CheckBox SwitchToggle(bool isOn, Action toggled)
+    {
+        var toggle = new CheckBox
+        {
+            IsChecked = isOn,
+            Style = (Style)Application.Current.FindResource("SwitchToggle"),
+            VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = isOn ? "Включено — нажмите, чтобы выключить" : "Выключено — нажмите, чтобы включить"
+        };
+        AutomationProperties.SetName(toggle, isOn ? "Включено" : "Выключено");
+        AutomationProperties.SetHelpText(toggle, "Переключатель");
+        toggle.Click += (_, _) => toggled();
+        return toggle;
+    }
+
+    private void OpenSessionInEditor(DictationSession session)
+    {
+        Navigate("Текстовый редактор");
+        ShowEditor(session.EditedText, session);
+    }
+
+    private StackPanel SessionSummary(DictationSession session)
+    {
+        var stack = new StackPanel();
+        stack.Children.Add(new TextBlock
+        {
+            Text = string.IsNullOrWhiteSpace(session.Title) ? Loc.T("Голосовая заметка") : session.Title,
+            FontSize = 13,
+            FontWeight = FontWeights.SemiBold,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+        var metaRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 5, 0, 0) };
+        metaRow.Children.Add(new TextBlock
+        {
+            Text = $"{session.CreatedAt:d MMM yyyy, HH:mm}   ·   {FormatDuration(session.DurationSeconds)}   ·   {WordCountText(CountWords(session.EditedText ?? ""))}",
+            FontSize = 11,
+            Foreground = ResBrush("MutedInk"),
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        var hasAudio = session.AudioPath is not null && File.Exists(session.AudioPath);
+        if (session.AudioPath is not null)
+        {
+            metaRow.Children.Add(new Border
+            {
+                Background = hasAudio ? ResBrush("AccentSoft") : ResBrush("SoftSurface"),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(7, 2, 7, 2),
+                Margin = new Thickness(10, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = hasAudio ? Loc.T("♪  аудио") : Loc.T("аудио не найдено"),
+                    FontSize = 10,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = hasAudio ? ResBrush("Accent") : ResBrush("MutedInk")
+                }
+            });
+        }
+        stack.Children.Add(metaRow);
+        var preview = PreviewText(session.EditedText);
+        if (preview.Length > 0)
+            stack.Children.Add(new TextBlock
+            {
+                Text = preview,
+                FontSize = 12,
+                LineHeight = 18,
+                Foreground = ResBrush("Ink"),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 8, 0, 0),
+                MaxHeight = 38
+            });
+        return stack;
+    }
+
+    private UIElement SessionRow(DictationSession session, bool includeActions)
+    {
+        var body = SessionSummary(session);
+        if (includeActions)
+        {
+            var actions = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
+            var open = ActionButton("Открыть", () => OpenSessionInEditor(session), compact: true, margin: new Thickness(0, 0, 6, 6));
+            open.ToolTip = "Открыть текст сессии в редакторе";
+            actions.Children.Add(open);
+            if (!string.IsNullOrEmpty(session.AudioPath) && File.Exists(session.AudioPath))
+            {
+                actions.Children.Add(ActionButton("▶  Аудио", () => PlayAudio(session), compact: true, margin: new Thickness(0, 0, 6, 6)));
+                actions.Children.Add(ActionButton("Распознать заново", () => RetranscribeSession(session), compact: true, margin: new Thickness(0, 0, 6, 6)));
+            }
+            else if (session.AudioPath is not null)
+            {
+                actions.Children.Add(ActionButton("Убрать ссылку на WAV", () => RemoveSessionAudio(session), compact: true, margin: new Thickness(0, 0, 6, 6)));
+            }
+            actions.Children.Add(ActionButton("Копировать", () => CopyToClipboard(session.EditedText), compact: true, margin: new Thickness(0, 0, 6, 6)));
+            var remove = ActionButton("Удалить", () =>
+            {
+                if (!Dialogs.Confirm(this, "Удаление сессии", "Переместить сессию в корзину? Аудиофайл останется доступным для восстановления.", "В корзину", "Отмена")) return;
+                _sessions.Remove(session);
+                _trash.Add(session);
+                SaveData();
+                if (_currentPage == "История диктовок") ShowHistory();
+                else RefreshAfterTranscription();
+            }, compact: true, margin: new Thickness(0, 0, 6, 6));
+            remove.Style = (Style)FindResource("SmallDangerButton");
+            actions.Children.Add(remove);
+            body.Children.Add(actions);
+        }
+        return new Border
+        {
+            Background = ResBrush("Surface"),
+            BorderBrush = ResBrush("Border"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(16, 13, 16, includeActions ? 8 : 13),
+            Margin = new Thickness(0, 0, 0, 10),
+            Child = body
+        };
+    }
+
+    private static Grid SearchField(string placeholder, out TextBox box)
+    {
+        var host = new Grid { Height = 40 };
+        var field = new TextBox
+        {
+            Height = 40,
+            Padding = new Thickness(35, 10, 12, 10),
+            ToolTip = placeholder
+        };
+        box = field;
+        AutomationProperties.SetName(field, placeholder);
+        var icon = new TextBlock
+        {
+            Text = "\uE721",
+            FontFamily = ResFont("IconFont"),
+            FontSize = 13,
+            Foreground = ResBrush("MutedInk"),
+            Margin = new Thickness(13, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            IsHitTestVisible = false
+        };
+        var hint = new TextBlock
+        {
+            Text = placeholder,
+            FontSize = 12,
+            Foreground = ResBrush("MutedInk"),
+            Margin = new Thickness(35, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            IsHitTestVisible = false,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        field.TextChanged += (_, _) => hint.Visibility = string.IsNullOrEmpty(field.Text) ? Visibility.Visible : Visibility.Collapsed;
+        host.Children.Add(field);
+        host.Children.Add(icon);
+        host.Children.Add(hint);
+        return host;
+    }
+
+    private static IEnumerable<T> FindVisualChildren<T>(DependencyObject parent) where T : DependencyObject
+    {
+        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(parent); index++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, index);
+            if (child is T typed) yield return typed;
+            foreach (var descendant in FindVisualChildren<T>(child)) yield return descendant;
+        }
+    }
+
+    private void ResetPageState()
+    {
+        _statGrid = null;
+        _statCards.Clear();
+        _dashCenter = null;
+        _dashHero = null;
+        _dashRight = null;
+        _dashWide = null;
+        _statsGrid = null;
+        _liveTranscript = null;
+        _recordingState = null;
+        _recordingClock = null;
+        _levelLabel = null;
+        _levelBar = null;
+        _recordingWaveform = null;
+        _recordButton = null;
+        _stopButton = null;
+        _editor = null;
+        _dictionaryList = null;
+    }
+
+    private void LocalizeCurrentPage()
+    {
+        Loc.Apply(PageHost);
+        ApplyResponsiveLayout();
+    }
+
+    private static IEnumerable<T> FindLogicalChildren<T>(DependencyObject root) where T : DependencyObject
+    {
+        foreach (var child in LogicalTreeHelper.GetChildren(root))
+        {
+            if (child is not DependencyObject dependency) continue;
+            if (dependency is T typed) yield return typed;
+            foreach (var descendant in FindLogicalChildren<T>(dependency)) yield return descendant;
+        }
+    }
+
+    private void CollectNavButtons()
+    {
+        _navButtons.Clear();
+        foreach (var button in FindLogicalChildren<Button>(SidebarBorder).Where(candidate => candidate.Tag is string))
+        {
+            if (button.Content is StackPanel panel && panel.Children.Count >= 2 && panel.Children[0] is TextBlock icon && panel.Children[1] is TextBlock label)
+                _navButtons.Add((button, icon, label));
+        }
+    }
+
+    private double LayoutWindowWidth => ActualWidth > 0 ? ActualWidth : Width;
+
+    private void ApplySidebarTier(int tier)
+    {
+        var rail = tier == 2;
+        SidebarColumn.Width = new GridLength(tier == 0 ? 248 : tier == 1 ? 214 : 64);
+        SidebarInner.Margin = tier == 0 ? new Thickness(16, 24, 14, 16) : rail ? new Thickness(8, 22, 8, 14) : new Thickness(11, 24, 9, 16);
+        SidebarBrandText.Visibility = rail ? Visibility.Collapsed : Visibility.Visible;
+        SidebarBrand.HorizontalAlignment = rail ? HorizontalAlignment.Center : HorizontalAlignment.Left;
+        SidebarBrand.Margin = rail ? new Thickness(0, 0, 0, 18) : new Thickness(6, 0, 0, 22);
+        SidebarLogo.Margin = rail ? new Thickness(0) : new Thickness(0, 0, 11, 0);
+        SidebarWorkspaceLabel.Visibility = rail ? Visibility.Collapsed : Visibility.Visible;
+        SidebarInfoCard.Visibility = tier == 0 ? Visibility.Visible : Visibility.Collapsed;
+        SidebarVersionLabel.Visibility = tier == 0 ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var (button, icon, label) in _navButtons)
+        {
+            label.Visibility = rail ? Visibility.Collapsed : Visibility.Visible;
+            button.HorizontalContentAlignment = rail ? HorizontalAlignment.Center : HorizontalAlignment.Left;
+            button.Padding = rail ? new Thickness(0, 8, 0, 8) : new Thickness(12, 8, 12, 8);
+            if (rail)
+            {
+                icon.Width = double.NaN;
+                button.ToolTip = Loc.PageTitle((string)button.Tag);
+            }
+            else
+            {
+                icon.ClearValue(FrameworkElement.WidthProperty);
+                button.ToolTip = null;
+            }
+        }
+    }
+
+    private void ApplyResponsiveLayout()
+    {
+        if (!_responsiveInitialized || _inResponsiveLayout) return;
+        _inResponsiveLayout = true;
+        try
+        {
+            var windowWidth = LayoutWindowWidth;
+            if (windowWidth <= 0) return;
+            var tier = windowWidth < 940 ? 2 : windowWidth < 1160 ? 1 : 0;
+            if (tier != _sidebarTier)
+            {
+                _sidebarTier = tier;
+                ApplySidebarTier(tier);
+            }
+
+            var pageMargin = tier switch
+            {
+                2 => new Thickness(20, 18, 20, 20),
+                1 => new Thickness(26, 22, 26, 24),
+                _ => new Thickness(32, 24, 36, 28)
+            };
+            if (PageArea.Margin != pageMargin) PageArea.Margin = pageMargin;
+            var contentWidth = Math.Max(280, windowWidth - SidebarColumn.Width.Value - pageMargin.Left - pageMargin.Right);
+
+            var tightHeader = contentWidth < 640;
+            var pillVisibility = contentWidth < 760 ? Visibility.Collapsed : Visibility.Visible;
+            if (MicrophonePill.Visibility != pillVisibility) MicrophonePill.Visibility = pillVisibility;
+            var maxPillWidth = contentWidth < 900 ? 170 : 260;
+            if (!MicrophoneStatus.MaxWidth.Equals(maxPillWidth)) MicrophoneStatus.MaxWidth = maxPillWidth;
+            var newDictation = Loc.T(tightHeader ? "＋  Диктовка" : "＋  Новая диктовка");
+            if (!Equals(NewDictationButton.Content, newDictation)) NewDictationButton.Content = newDictation;
+            NewDictationButton.Padding = tightHeader ? new Thickness(11, 8, 11, 8) : new Thickness(16, 8, 16, 8);
+            var titleSize = contentWidth < 620 ? 23 : 28;
+            if (!PageTitle.FontSize.Equals(titleSize)) PageTitle.FontSize = titleSize;
+            PageHeader.Margin = new Thickness(0, 0, 0, contentWidth < 620 ? 14 : 20);
+
+            if (_statGrid is not null)
+            {
+                var columns = contentWidth >= 980 ? 4 : 2;
+                if (_statGrid.Columns != columns) _statGrid.Columns = columns;
+                for (var index = 0; index < _statCards.Count; index++)
+                {
+                    var right = index % columns == columns - 1 ? 0 : 12;
+                    var margin = new Thickness(0, 0, right, columns < 4 ? 12 : 0);
+                    if (_statCards[index].Margin != margin) _statCards[index].Margin = margin;
+                }
+                _statGrid.Margin = new Thickness(0, 0, 0, columns < 4 ? 6 : 18);
+            }
+
+            if (_dashCenter is not null && _dashHero is not null && _dashRight is not null)
+            {
+                var wide = contentWidth >= 880;
+                if (_dashWide != wide)
+                {
+                    _dashWide = wide;
+                    _dashCenter.ColumnDefinitions.Clear();
+                    _dashCenter.RowDefinitions.Clear();
+                    if (wide)
+                    {
+                        _dashCenter.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.45, GridUnitType.Star) });
+                        _dashCenter.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.9, GridUnitType.Star) });
+                        _dashCenter.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                        Grid.SetColumn(_dashHero, 0);
+                        Grid.SetRow(_dashHero, 0);
+                        Grid.SetColumn(_dashRight, 1);
+                        Grid.SetRow(_dashRight, 0);
+                    }
+                    else
+                    {
+                        _dashCenter.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                        _dashCenter.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                        _dashCenter.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                        Grid.SetColumn(_dashHero, 0);
+                        Grid.SetRow(_dashHero, 0);
+                        Grid.SetColumn(_dashRight, 0);
+                        Grid.SetRow(_dashRight, 1);
+                    }
+                }
+                _dashHero.Margin = wide ? new Thickness(0, 0, 14, 0) : new Thickness(0, 0, 0, 14);
+            }
+
+            if (_statsGrid is not null)
+            {
+                var statsColumns = contentWidth >= 820 ? 3 : 1;
+                if (_statsGrid.Columns != statsColumns) _statsGrid.Columns = statsColumns;
+            }
+
+            // Studio switches between side-by-side and stacked compositions only when crossing the breakpoint.
+            if (_currentPage == "Голосовая студия" && PageHost.Content is not null)
+            {
+                var wantStacked = contentWidth < 900;
+                if (wantStacked != _studioStackedLayout)
+                {
+                    _studioStackedLayout = wantStacked;
+                    if (IsLoaded) ShowStudio();
+                }
+            }
+
+            // Keep editor and settings content stretched to the available width on resize.
+            if (_currentPage == "Текстовый редактор" && PageHost.Content is Grid editorGrid && _editor is not null)
+            {
+                _editor.HorizontalAlignment = HorizontalAlignment.Stretch;
+            }
+            if (_currentPage == "Настройки" && PageHost.Content is not null)
+            {
+                // Settings cards already stretch via StackPanel; just ensure the scroll host respects the new width.
+                PageHost.InvalidateMeasure();
+            }
+        }
+        finally
+        {
+            _inResponsiveLayout = false;
+        }
+    }
+
+    private void SwitchUiLanguage(string language)
+    {
+        language = string.Equals(language, "en", StringComparison.OrdinalIgnoreCase) ? "en" : "ru";
+        if (language == _language) return;
+        _language = language;
+        Loc.SetLanguage(language);
+        Loc.ApplyCulture();
+        SaveData();
+        Loc.Apply(this);
+        if (_sidebarTier >= 0) ApplySidebarTier(_sidebarTier);
+        RefreshMicrophoneStatus();
+
+        RebuildTrayMenu();
+        _floatingWindow?.ApplyLanguage();
+        UpdateStudioState();
+        _sidebarTier = -1;
+        ApplyResponsiveLayout();
+        Navigate(_currentPage);
+    }
+
+    private void SwitchSpeechLanguage(string language)
+    {
+        language = SpeechRecognitionService.NormalizeLanguage(language);
+        if (language == _speechLanguage) return;
+        if (_isRecording || _finishingRecording || _isTranscribing)
+        {
+            ShowSettings();
+            Dialogs.Info(this, "Распознавание речи", "Дождитесь завершения текущей записи или распознавания.");
+            return;
+        }
+        _speechLanguage = language;
+        SaveData();
+        _speech.Dispose();
+        _speech = new SpeechRecognitionService(language);
+        _ = _speech.PreloadAsync();
+        ShowSettings();
+    }
+
+    private string SpeechAppDescription() => _speechLanguage == "en"
+        ? Loc.T("Английская модель Zipformer Small English (int8 ONNX) встроена в приложение и работает без интернета.")
+        : Loc.T("Русская модель Vosk Small Russian (Zipformer2, int8 ONNX) встроена в приложение и работает без интернета.");
+
+    private void SetTranscriptText(string text)
+    {
+        _currentTranscript = text;
+        if (_editor is not null) _editor.Text = text;
+        if (_liveTranscript is not null) _liveTranscript.Text = text;
+        _floatingWindow?.SetTranscript(text);
+    }
+}
+
+public sealed class DictationSession
+{
+    public string Id { get; set; } = "";
+    public string Title { get; set; } = "";
+    public DateTime CreatedAt { get; set; }
+    public int DurationSeconds { get; set; }
+    public string OriginalText { get; set; } = "";
+    public string EditedText { get; set; } = "";
+    public string? AudioPath { get; set; }
+    public string Engine { get; set; } = "";
+    public int SampleRate { get; set; }
+    public DateTime UpdatedAt { get; set; }
+    public List<TranscriptSegment> Segments { get; set; } = [];
+}
+
+public sealed class TranscriptSegment
+{
+    public double StartSeconds { get; set; }
+    public double EndSeconds { get; set; }
+    public string Text { get; set; } = "";
+}
+
+public sealed class StudioSettings
+{
+    public bool CloseToTray { get; set; }
+    public bool AutoInsert { get; set; }
+    public bool DarkTheme { get; set; }
+    public int MicrophoneIndex { get; set; }
+    public bool AutoPlayLatest { get; set; }
+    public bool NormalizePunctuation { get; set; } = true;
+    public bool RemoveFillers { get; set; }
+    public int SampleRate { get; set; } = 16000;
+    public int Channels { get; set; } = 1;
+    public string Language { get; set; } = "ru";
+    public string SpeechLanguage { get; set; } = "ru";
+}
