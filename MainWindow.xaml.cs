@@ -10,6 +10,7 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -1354,7 +1355,7 @@ public partial class MainWindow : Window
                 };
                 card.MouseLeftButtonDown += (_, args) =>
                 {
-                    if (args.OriginalSource is Button || args.OriginalSource is CheckBox) return;
+                    if (IsInteractiveSource(args.OriginalSource)) return;
                     selectCheck.IsChecked = !selectCheck.IsChecked;
                     if (selectCheck.IsChecked == true) _selectedSessionIds.Add(session.Id);
                     else _selectedSessionIds.Remove(session.Id);
@@ -2890,7 +2891,7 @@ public partial class MainWindow : Window
         // Click anywhere on row (except buttons) toggles selection
         rowHost.MouseLeftButtonDown += (_, args) =>
         {
-            if (args.OriginalSource is Button || args.OriginalSource is CheckBox) return;
+            if (IsInteractiveSource(args.OriginalSource)) return;
             selectCheck.IsChecked = !selectCheck.IsChecked;
             if (selectCheck.IsChecked == true) _selectedSessionIds.Add(session.Id);
             else _selectedSessionIds.Remove(session.Id);
@@ -2992,6 +2993,18 @@ public partial class MainWindow : Window
             if (child is T typed) yield return typed;
             foreach (var descendant in FindVisualChildren<T>(child)) yield return descendant;
         }
+    }
+
+    /// <summary>Walks up the visual tree from OriginalSource to check if the click hit a Button, CheckBox, or ComboBox.</summary>
+    private static bool IsInteractiveSource(object? source)
+    {
+        var current = source as DependencyObject;
+        while (current is not null)
+        {
+            if (current is ButtonBase or CheckBox or System.Windows.Controls.ComboBox) return true;
+            current = VisualTreeHelper.GetParent(current) ?? LogicalTreeHelper.GetParent(current);
+        }
+        return false;
     }
 
     private void ResetPageState()
