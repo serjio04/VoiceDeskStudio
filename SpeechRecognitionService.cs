@@ -2,6 +2,7 @@ using System.IO;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
 using SherpaOnnx;
+using System.Text.RegularExpressions;
 
 namespace VoiceDeskStudio;
 
@@ -9,38 +10,61 @@ public sealed record SpeechRecognitionOutcome(string Text, IReadOnlyList<Transcr
 
 /// <summary>
 /// Fully offline speech-to-text based on bundled sherpa-onnx Zipformer transducer models
-/// (Vosk Small Russian and Zipformer Small English). No network access and no Windows Speech language packs required.
+/// (Vosk Russian and Zipformer English). No network access and no Windows Speech language packs required.
 /// </summary>
 public sealed class SpeechRecognitionService : IDisposable
 {
     private const int SampleRate = 16000;
+    // Required files for sherpa-onnx transducer models (Vosk-style)
     private static readonly string[] ModelFiles = ["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"];
 
-    private readonly string _modelDirectory;
     private readonly object _loadLock = new();
     private readonly object _decodeLock = new();
     private OfflineRecognizer? _recognizer;
     private Task? _preloadTask;
     private bool _disposed;
 
+    // Known model bundles ordered by accuracy (best first). Newer/larger models give higher accuracy.
+    private static readonly (string Folder, string Engine, string DisplayName)[] RussianModels =
+    [
+        ("vosk-model-ru", "Vosk Russian (sherpa-onnx, offline)", "Vosk Russian (full ZIPformer, int8 ONNX)"),
+        ("vosk-model-small-ru", "Vosk Small Russian (sherpa-onnx, offline)", "Vosk Small Russian (Zipformer2, int8 ONNX)"),
+    ];
+
+    private static readonly (string Folder, string Engine, string DisplayName)[] EnglishModels =
+    [
+        ("zipformer-large-en", "Zipformer Large English (sherpa-onnx, offline)", "Zipformer Large English (int8 ONNX)"),
+        ("zipformer-medium-en", "Zipformer Medium English (sherpa-onnx, offline)", "Zipformer Medium English (int8 ONNX)"),
+        ("zipformer-small-en", "Zipformer Small English (sherpa-onnx, offline)", "Zipformer Small English (int8 ONNX)"),
+    ];
+
     public SpeechRecognitionService(string? language = null, string? modelDirectory = null)
     {
         Language = NormalizeLanguage(language);
-        (_modelDirectory, EngineName, ModelDisplayName) = Language == "en"
-            ? (Path.Combine("Models", "zipformer-small-en"), "Zipformer Small English (sherpa-onnx, offline)", "Zipformer Small English (int8 ONNX)")
-            : (Path.Combine("Models", "vosk-model-small-ru"), "Vosk Small Russian (sherpa-onnx, offline)", "Vosk Small Russian (Zipformer2, int8 ONNX)");
-        if (!string.IsNullOrWhiteSpace(modelDirectory)) _modelDirectory = modelDirectory;
-        else _modelDirectory = Path.Combine(AppContext.BaseDirectory, _modelDirectory);
+        if (!string.IsNullOrWhiteSpace(modelDirectory))
+        {
+            ModelDirectory = modelDirectory;
+            EngineName = Language == "en" ? "Custom English Model (sherpa-onnx, offline)" : "Custom Russian Model (sherpa-onnx, offline)";
+            ModelDisplayName = EngineName;
+        }
+        else
+        {
+            var models = Language == "en" ? EnglishModels : RussianModels;
+            var (folder, engine, display) = models[0];
+            ModelDirectory = Path.Combine(AppContext.BaseDirectory, "Models", folder);
+            EngineName = engine;
+            ModelDisplayName = display;
+        }
     }
 
     public static string NormalizeLanguage(string? language) =>
         string.Equals(language, "en", StringComparison.OrdinalIgnoreCase) ? "en" : "ru";
 
     public string Language { get; }
-    public string EngineName { get; }
-    public string ModelDisplayName { get; }
-    public string ModelDirectory => _modelDirectory;
-    public bool IsModelAvailable => ModelFiles.All(file => File.Exists(Path.Combine(_modelDirectory, file)));
+    public string EngineName { get; private set; }
+    public string ModelDisplayName { get; private set; }
+    public string ModelDirectory { get; private set; }
+    public bool IsModelAvailable => ModelFiles.All(file => File.Exists(Path.Combine(ModelDirectory, file)));
     public string? LoadError { get; private set; }
 
     public bool IsLoaded
@@ -61,37 +85,66 @@ public sealed class SpeechRecognitionService : IDisposable
         }
     }
 
+    /// <summary>
+    /// Attempts to load a recognition model, falling back to older/smaller bundles if the preferred one is missing.
+    /// Uses beam_search decoding for better accuracy instead of greedy search.
+    /// </summary>
     private OfflineRecognizer EnsureRecognizer()
     {
         lock (_loadLock)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (_recognizer is not null) return _recognizer;
-            if (!IsModelAvailable)
-                throw new FileNotFoundException($"Speech recognition model files are missing. Expected files: {string.Join(", ", ModelFiles)} in {_modelDirectory}.");
 
-            try
+            // Determine candidate model folders (preferred first, then fallbacks)
+            var candidates = new List<string>();
+            if (!string.IsNullOrWhiteSpace(ModelDirectory) && Directory.Exists(ModelDirectory))
+                candidates.Add(ModelDirectory);
+
+            var baseDir = AppContext.BaseDirectory;
+            var models = Language == "en" ? EnglishModels : RussianModels;
+            foreach (var (folder, _, _) in models)
             {
-                var config = new OfflineRecognizerConfig();
-                config.FeatConfig.SampleRate = SampleRate;
-                config.FeatConfig.FeatureDim = 80;
-                config.ModelConfig.Transducer.Encoder = Path.Combine(_modelDirectory, "encoder.int8.onnx");
-                config.ModelConfig.Transducer.Decoder = Path.Combine(_modelDirectory, "decoder.int8.onnx");
-                config.ModelConfig.Transducer.Joiner = Path.Combine(_modelDirectory, "joiner.int8.onnx");
-                config.ModelConfig.Tokens = Path.Combine(_modelDirectory, "tokens.txt");
-                config.ModelConfig.NumThreads = Math.Clamp(Environment.ProcessorCount / 2, 2, 4);
-                config.ModelConfig.Provider = "cpu";
-                config.ModelConfig.Debug = 0;
-                config.DecodingMethod = "greedy_search";
-                _recognizer = new OfflineRecognizer(config);
-                LoadError = null;
-                return _recognizer;
+                var path = Path.Combine(baseDir, "Models", folder);
+                if (!candidates.Contains(path)) candidates.Add(path);
             }
-            catch (Exception exception)
+
+            Exception? lastException = null;
+            foreach (var candidate in candidates)
             {
-                LoadError = exception.Message;
-                throw new InvalidOperationException($"Could not load the speech recognition model: {exception.Message}", exception);
+                if (!ModelFiles.All(file => File.Exists(Path.Combine(candidate, file)))) continue;
+
+                try
+                {
+                    ModelDirectory = candidate;
+                    var config = new OfflineRecognizerConfig();
+                    config.FeatConfig.SampleRate = SampleRate;
+                    config.FeatConfig.FeatureDim = 80;
+                    config.ModelConfig.Transducer.Encoder = Path.Combine(candidate, "encoder.int8.onnx");
+                    config.ModelConfig.Transducer.Decoder = Path.Combine(candidate, "decoder.int8.onnx");
+                    config.ModelConfig.Transducer.Joiner = Path.Combine(candidate, "joiner.int8.onnx");
+                    config.ModelConfig.Tokens = Path.Combine(candidate, "tokens.txt");
+                    config.ModelConfig.NumThreads = Math.Clamp(Environment.ProcessorCount, 2, 8);
+                    config.ModelConfig.Provider = "cpu";
+                    config.ModelConfig.Debug = 0;
+                    // Use beam search for better accuracy instead of greedy search
+                    config.DecodingMethod = "beam_search";
+                    _recognizer = new OfflineRecognizer(config);
+                    LoadError = null;
+                    EngineName = Language == "en"
+                        ? $"Zipformer English (sherpa-onnx, offline) [{Path.GetFileName(candidate)}]"
+                        : $"Vosk Russian (sherpa-onnx, offline) [{Path.GetFileName(candidate)}]";
+                    ModelDisplayName = EngineName;
+                    return _recognizer;
+                }
+                catch (Exception exception)
+                {
+                    lastException = exception;
+                }
             }
+
+            LoadError = lastException?.Message ?? "No model files found.";
+            throw new InvalidOperationException($"Could not load the speech recognition model: {LoadError}", lastException);
         }
     }
 
@@ -112,7 +165,7 @@ public sealed class SpeechRecognitionService : IDisposable
             text = (stream.Result.Text ?? "").Trim();
         }
 
-        text = System.Text.RegularExpressions.Regex.Replace(text, @"\s+", " ").Trim();
+        text = Regex.Replace(text, @"\s+", " ").Trim();
         // The English Zipformer model emits upper-case text; normalise it so sentence casing can be applied later.
         if (Language == "en") text = text.ToLowerInvariant();
         var seconds = Math.Max(1, (int)Math.Round(duration));

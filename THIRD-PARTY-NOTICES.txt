@@ -1,4 +1,4 @@
-VoiceDesk Studio 1.1 - third-party notices
+VoiceDesk Studio 1.2 - third-party notices
 
 NAudio 2.2.1
 Copyright 2020 Mark Heath.

@@ -33,7 +33,7 @@
                         </Viewbox>
                         <StackPanel x:Name="SidebarBrandText" VerticalAlignment="Center">
                             <TextBlock Text="VoiceDesk" FontSize="18" FontWeight="SemiBold"/>
-                            <TextBlock Text="STUDIO  ·  1.1" FontSize="9" FontWeight="SemiBold" Foreground="{DynamicResource MutedInk}" Margin="0,1,0,0"/>
+                            <TextBlock Text="STUDIO  ·  1.2" FontSize="9" FontWeight="SemiBold" Foreground="{DynamicResource MutedInk}" Margin="0,1,0,0"/>
                         </StackPanel>
                     </StackPanel>
                     <TextBlock x:Name="SidebarWorkspaceLabel" Text="РАБОЧЕЕ ПРОСТРАНСТВО" Margin="10,0,0,8" FontSize="9" FontWeight="SemiBold" Foreground="{DynamicResource MutedInk}"/>
@@ -72,7 +72,7 @@
                     <Button Style="{StaticResource NavButton}" Click="Nav_Click" Tag="О программе" AutomationProperties.Name="О программе">
                         <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE946;" Style="{StaticResource NavIcon}"/><TextBlock Text="О программе" VerticalAlignment="Center"/></StackPanel>
                     </Button>
-                    <TextBlock x:Name="SidebarVersionLabel" Text="VOICEDESK 1.1  ·  WINDOWS" Margin="10,10,0,0" FontSize="9" Foreground="{DynamicResource MutedInk}"/>
+                    <TextBlock x:Name="SidebarVersionLabel" Text="VOICEDESK 1.2  ·  WINDOWS" Margin="10,10,0,0" FontSize="9" Foreground="{DynamicResource MutedInk}"/>
                 </StackPanel>
             </DockPanel>
         </Border>
@@ -101,7 +101,7 @@
             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                 <Image Source="Assets/voicedesk.png" Width="76" Height="76" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
                 <TextBlock Text="VoiceDesk Studio" FontSize="24" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,18,0,4"/>
-                <TextBlock Text="ЛОКАЛЬНАЯ РАБОЧАЯ СРЕДА  ·  ВЕРСИЯ 1.1" FontSize="10" Foreground="{DynamicResource MutedInk}" HorizontalAlignment="Center"/>
+                <TextBlock Text="ЛОКАЛЬНАЯ РАБОЧАЯ СРЕДА  ·  ВЕРСИЯ 1.2" FontSize="10" Foreground="{DynamicResource MutedInk}" HorizontalAlignment="Center"/>
                 <ProgressBar Width="140" Height="4" Minimum="0" Maximum="100" Value="100" Margin="0,22,0,0" Foreground="{DynamicResource Accent}"/>
             </StackPanel>
         </Border>
