@@ -6,6 +6,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
+using System.Windows.Shell;
 using Button = System.Windows.Controls.Button;
 using TextBox = System.Windows.Controls.TextBox;
 using Color = System.Windows.Media.Color;
@@ -47,9 +48,17 @@ internal sealed class FloatingWindow : Window
         Title = "VoiceDesk Dictation";
         Width = 320;
         SizeToContent = SizeToContent.Height;
-        WindowStyle = WindowStyle.None;
-        AllowsTransparency = true;
-        Background = Brushes.Transparent;
+        WindowStyle = WindowStyle.SingleBorderWindow;
+        AllowsTransparency = false;
+        SetResourceReference(BackgroundProperty, "Surface");
+        WindowChrome.SetWindowChrome(this, new WindowChrome
+        {
+            CaptionHeight = 0,
+            ResizeBorderThickness = new Thickness(0),
+            GlassFrameThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(12),
+            UseAeroCaptionButtons = false
+        });
         ResizeMode = ResizeMode.CanMinimize;
         ShowInTaskbar = true;
         Icon = BitmapFrame.Create(new Uri("pack://application:,,,/Assets/voicedesk.ico"));
@@ -70,10 +79,9 @@ internal sealed class FloatingWindow : Window
         UseLayoutRounding = true;
         SnapsToDevicePixels = true;
 
-        var shell = new Border { CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1), Margin = new Thickness(10) };
+        var shell = new Border { CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1) };
         shell.SetResourceReference(Border.BackgroundProperty, "Surface");
         shell.SetResourceReference(Border.BorderBrushProperty, "Border");
-        shell.Effect = new DropShadowEffect { BlurRadius = 18, ShadowDepth = 3, Opacity = 0.22, Color = Colors.Black, Direction = 270 };
 
         var root = new StackPanel { Margin = new Thickness(12, 10, 12, 11) };
 
@@ -211,15 +219,6 @@ internal sealed class FloatingWindow : Window
         {
             Loc.Apply(this);
             RefreshDynamicTexts();
-        };
-        Loaded += (_, _) =>
-        {
-            if (!SystemParameters.ClientAreaAnimation) { Opacity = 1; return; }
-            var fade = new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160))
-            {
-                EasingFunction = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut }
-            };
-            BeginAnimation(OpacityProperty, fade);
         };
     }
 
