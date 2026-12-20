@@ -1272,13 +1272,14 @@ public partial class MainWindow : Window
             panel.Children.Add(new TextBlock { Text = "Удалённые диктовки хранятся вместе с аудио, пока вы не удалите их навсегда.", FontSize = 12, Foreground = Brush("MutedInk"), Margin = new Thickness(2, 0, 0, 12), TextWrapping = TextWrapping.Wrap });
             foreach (var session in _trash.ToList())
             {
-                var bodyPanel = new StackPanel();
+                var bodyPanel = new StackPanel { Orientation = Orientation.Vertical };
+                bodyPanel.Children.Add(SessionSummary(session));
 
-                // Checkbox for trash multi-select - styled like app toggle
+                // Checkbox for trash multi-select - styled like app toggle (right side)
                 var selectCheck = new CheckBox
                 {
                     IsChecked = _selectedSessionIds.Contains(session.Id),
-                    Margin = new Thickness(0, 0, 8, 0),
+                    Margin = new Thickness(8, 0, 0, 0),
                     VerticalAlignment = VerticalAlignment.Center,
                     Width = 44,
                     Height = 24,
@@ -1291,7 +1292,6 @@ public partial class MainWindow : Window
                     else _selectedSessionIds.Remove(session.Id);
                     UpdateTrashBulkBar(emptyTrash, selectAllTrash, selectNoneTrash, deleteSelectedTrash);
                 };
-                bodyPanel.Children.Add(selectCheck);
 
                 var actions = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
                 actions.Children.Add(ActionButton("Восстановить", () =>
@@ -1328,7 +1328,19 @@ public partial class MainWindow : Window
                 var cardContent = new StackPanel { Orientation = Orientation.Vertical };
                 cardContent.Children.Add(bodyPanel);
                 cardContent.Children.Add(actions);
-                card.Child = cardContent;
+
+                var rowContainer = new Grid
+                {
+                    ColumnDefinitions =
+                    {
+                        new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
+                        new ColumnDefinition { Width = GridLength.Auto },
+                    },
+                };
+                rowContainer.Children.Add(cardContent);
+                Grid.SetColumn(selectCheck, 1);
+                rowContainer.Children.Add(selectCheck);
+                card.Child = rowContainer;
 
                 card.MouseEnter += (_, _) =>
                 {
@@ -2833,7 +2845,7 @@ public partial class MainWindow : Window
         var selectCheck = new CheckBox
         {
             IsChecked = _selectedSessionIds.Contains(session.Id),
-            Margin = new Thickness(0, 0, 8, 0),
+            Margin = new Thickness(8, 0, 0, 0),
             VerticalAlignment = VerticalAlignment.Center,
             Width = 44,
             Height = 24,
@@ -2916,7 +2928,20 @@ public partial class MainWindow : Window
             bodyPanel.Children.Add(actions);
         }
 
-        return rowHost;
+        // Checkbox on the right side of row
+        var rowContainer = new Grid
+        {
+            ColumnDefinitions =
+            {
+                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
+                new ColumnDefinition { Width = GridLength.Auto },
+            },
+        };
+        rowContainer.Children.Add(rowHost);
+        Grid.SetColumn(selectCheck, 1);
+        rowContainer.Children.Add(selectCheck);
+
+        return rowContainer;
     }
 
     private static Grid SearchField(string placeholder, out TextBox box)
