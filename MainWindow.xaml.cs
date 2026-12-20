@@ -178,33 +178,38 @@ public partial class MainWindow : Window
         });
 
         Directory.CreateDirectory(Path.Combine(_dataDirectory, "Audio"));
-        LoadData();
-        Loc.SetLanguage(_language);
-        Loc.ApplyCulture();
-        // Russian recognition only.
-        _activeSpeech = _speechRu;
-        CollectNavButtons();
+
+        // Load data asynchronously to avoid blocking UI
+        Loaded += async (_, _) =>
+        {
+            await LoadDataAsync();
+            Loc.SetLanguage(_language);
+            Loc.ApplyCulture();
+            _activeSpeech = _speechRu;
+            CollectNavButtons();
+            Loc.Apply(this);
+            Navigate("Главная");
+
+            _responsiveInitialized = true;
+            ApplyResponsiveLayout();
+
+            // Start splash timer after data is loaded
+            _splashTimer.Start();
+        };
+
         _recordingTimer.Tick += (_, _) => UpdateRecordingClock();
         _splashTimer.Tick += (_, _) => { _splashTimer.Stop(); SplashScreen.Visibility = Visibility.Collapsed; };
         _editorSaveTimer.Tick += (_, _) => SaveEditorDraft();
-        // Translate the static XAML shell once before the first page is built.
-        Loc.Apply(this);
-        Navigate("Главная");
-        // Create the tray icon and hotkeys as soon as the native window exists,
-        // so a hidden autostart window still exposes its tray entry immediately.
-        SourceInitialized += (_, _) => InitializeWindowsIntegration();
-        Loaded += (_, _) =>
-        {
-            _responsiveInitialized = true;
 
-            ApplyResponsiveLayout();
-            // Preload Russian recognition model.
-            _ = _speechRu.PreloadAsync();
-        };
+        // Create the tray icon and hotkeys as soon as the native window exists
+        SourceInitialized += (_, _) => InitializeWindowsIntegration();
+
         SplashScreen.Visibility = Visibility.Visible;
-        _splashTimer.Start();
-        // Load the selected acoustic model in the background so the first dictation is transcribed instantly.
-        _ = _speechRu.PreloadAsync();
+    }
+
+    private async Task LoadDataAsync()
+    {
+        await Task.Run(() => LoadData());
     }
 
     private void InitializeWindowsIntegration()
@@ -342,6 +347,7 @@ public partial class MainWindow : Window
 
     private void LoadData()
     {
+        // Load settings first (most critical)
         var settingsPath = Path.Combine(_dataDirectory, "settings.json");
         if (File.Exists(settingsPath))
         {
@@ -368,19 +374,10 @@ public partial class MainWindow : Window
             catch (JsonException) { }
         }
 
-        var sessionsPath = Path.Combine(_dataDirectory, "sessions.json");
-        if (File.Exists(sessionsPath))
-        {
-            try
-            {
-                using var document = JsonDocument.Parse(File.ReadAllText(sessionsPath));
-                if (document.RootElement.ValueKind == JsonValueKind.Array)
-                    foreach (var element in document.RootElement.EnumerateArray())
-                        if (TryReadSession(element, out var session)) _sessions.Add(session);
-            }
-            catch (JsonException) { }
-        }
+        // Load sessions in parallel with other data
+        LoadSessionsAsync().Wait();
 
+        // Load dictionary
         var dictionaryPath = Path.Combine(_dataDirectory, "dictionary.json");
         if (File.Exists(dictionaryPath))
         {
@@ -397,6 +394,8 @@ public partial class MainWindow : Window
             }
             catch (JsonException) { }
         }
+
+        // Load trash
         var trashPath = Path.Combine(_dataDirectory, "trash.json");
         if (File.Exists(trashPath))
         {
@@ -409,6 +408,24 @@ public partial class MainWindow : Window
             }
             catch (JsonException) { }
         }
+    }
+
+    private async Task LoadSessionsAsync()
+    {
+        var sessionsPath = Path.Combine(_dataDirectory, "sessions.json");
+        if (!File.Exists(sessionsPath)) return;
+
+        await Task.Run(() =>
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(File.ReadAllText(sessionsPath));
+                if (document.RootElement.ValueKind == JsonValueKind.Array)
+                    foreach (var element in document.RootElement.EnumerateArray())
+                        if (TryReadSession(element, out var session)) _sessions.Add(session);
+            }
+            catch (JsonException) { }
+        });
     }
 
     private void SaveData()

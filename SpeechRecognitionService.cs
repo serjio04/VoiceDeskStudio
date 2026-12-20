@@ -82,12 +82,17 @@ public sealed class SpeechRecognitionService : IDisposable
             // If the previous preload task faulted, discard it so we can retry.
             if (_preloadTask is { IsFaulted: true } or { IsCanceled: true })
                 _preloadTask = null;
-            return _preloadTask ??= Task.Run(() =>
+
+            // Only preload if not already loaded - use lazy loading
+            if (_recognizer is null && _preloadTask is null)
             {
-                // Warm up the model in the background; failures are recorded and reported when recognition is invoked.
-                try { EnsureRecognizer(); }
-                catch { }
-            });
+                _preloadTask = Task.Run(() =>
+                {
+                    try { EnsureRecognizer(); }
+                    catch { }
+                });
+            }
+            return _preloadTask ?? Task.CompletedTask;
         }
     }
 
