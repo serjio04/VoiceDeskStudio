@@ -198,51 +198,69 @@ public sealed class SpeechRecognitionService : IDisposable
     public SpeechRecognitionOutcome Transcribe(string wavPath)
     {
         if (!File.Exists(wavPath)) throw new FileNotFoundException("The recording audio file was not found.", wavPath);
-        var samples = ReadMono16k(wavPath);
-        if (samples.Length == 0)
-            return new SpeechRecognitionOutcome("", [], 1);
-        var duration = samples.Length / (double)SampleRate;
-        string text;
-        var segments = new List<TranscriptSegment>();
-        lock (_decodeLock)
+        try
         {
-            var recognizer = EnsureRecognizer();
-            // Process in chunks for long recordings
-            var totalSamples = samples.Length;
-            var chunkCount = (int)Math.Ceiling((double)totalSamples / ChunkSamples);
-            var allText = new List<string>();
-            for (var chunkIndex = 0; chunkIndex < chunkCount; chunkIndex++)
+            var samples = ReadMono16k(wavPath);
+            if (samples.Length == 0)
+                return new SpeechRecognitionOutcome("", [], 1);
+            var duration = samples.Length / (double)SampleRate;
+            string text;
+            var segments = new List<TranscriptSegment>();
+            lock (_decodeLock)
             {
-                var offset = chunkIndex * ChunkSamples;
-                var length = Math.Min(ChunkSamples, totalSamples - offset);
-                if (length <= 0) continue;
-                using var stream = recognizer.CreateStream();
-                var chunkSamples = new float[length];
-                Array.Copy(samples, offset, chunkSamples, 0, length);
-                stream.AcceptWaveform(SampleRate, chunkSamples);
-                recognizer.Decode(stream);
-                var chunkText = (stream.Result.Text ?? "").Trim();
-                if (!string.IsNullOrWhiteSpace(chunkText))
+                var recognizer = EnsureRecognizer();
+                // Process in chunks for long recordings
+                var totalSamples = samples.Length;
+                var chunkCount = (int)Math.Ceiling((double)totalSamples / ChunkSamples);
+                var allText = new List<string>();
+                for (var chunkIndex = 0; chunkIndex < chunkCount; chunkIndex++)
                 {
-                    allText.Add(chunkText);
-                    var startSeconds = offset / (double)SampleRate;
-                    var endSeconds = (offset + length) / (double)SampleRate;
-                    segments.Add(new TranscriptSegment
+                    var offset = chunkIndex * ChunkSamples;
+                    var length = Math.Min(ChunkSamples, totalSamples - offset);
+                    if (length <= 0) continue;
+                    using var stream = recognizer.CreateStream();
+                    var chunkSamples = new float[length];
+                    Array.Copy(samples, offset, chunkSamples, 0, length);
+                    stream.AcceptWaveform(SampleRate, chunkSamples);
+                    try
                     {
-                        StartSeconds = startSeconds,
-                        EndSeconds = endSeconds,
-                        Text = chunkText
-                    });
+                        recognizer.Decode(stream);
+                        var chunkText = (stream.Result.Text ?? "").Trim();
+                        if (!string.IsNullOrWhiteSpace(chunkText))
+                        {
+                            allText.Add(chunkText);
+                            var startSeconds = offset / (double)SampleRate;
+                            var endSeconds = (offset + length) / (double)SampleRate;
+                            segments.Add(new TranscriptSegment
+                            {
+                                StartSeconds = startSeconds,
+                                EndSeconds = endSeconds,
+                                Text = chunkText
+                            });
+                        }
+                    }
+                    catch (Exception decodeException)
+                    {
+                        // One chunk failed to decode; skip it and continue with the rest.
+                        // sherpa-onnx may throw on silence, noise, or unsupported audio segments.
+                        System.Diagnostics.Debug.WriteLine($"Speech recognition chunk {chunkIndex} failed: {decodeException.Message}");
+                    }
                 }
+                text = string.Join(" ", allText);
             }
-            text = string.Join(" ", allText);
-        }
 
-        text = Regex.Replace(text, @"\s+", " ").Trim();
-        // The English Zipformer model emits upper-case text; normalise it so sentence casing can be applied later.
-        if (Language == "en") text = text.ToLowerInvariant();
-        var seconds = Math.Max(1, (int)Math.Round(duration));
-        return new SpeechRecognitionOutcome(text, segments, seconds);
+            text = Regex.Replace(text, @"\s+", " ").Trim();
+            // The English Zipformer model emits upper-case text; normalise it so sentence casing can be applied later.
+            if (Language == "en") text = text.ToLowerInvariant();
+            var seconds = Math.Max(1, (int)Math.Round(duration));
+            return new SpeechRecognitionOutcome(text, segments, seconds);
+        }
+        catch (Exception ex)
+        {
+            // Any failure (model load, audio read, etc.) returns empty result instead of crashing.
+            System.Diagnostics.Debug.WriteLine($"Speech recognition failed: {ex.Message}");
+            return new SpeechRecognitionOutcome("", [], 1);
+        }
     }
 
     private static float[] ReadMono16k(string wavPath)
