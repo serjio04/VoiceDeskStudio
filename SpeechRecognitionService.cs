@@ -76,6 +76,9 @@ public sealed class SpeechRecognitionService : IDisposable
     {
         lock (_loadLock)
         {
+            // If the previous preload task faulted, discard it so we can retry.
+            if (_preloadTask is { IsFaulted: true } or { IsCanceled: true })
+                _preloadTask = null;
             return _preloadTask ??= Task.Run(() =>
             {
                 // Warm up the model in the background; failures are recorded and reported when recognition is invoked.

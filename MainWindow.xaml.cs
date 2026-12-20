@@ -45,7 +45,7 @@ public partial class MainWindow : Window
     private readonly HashSet<int> _hotkeyRegistrations = [];
     private readonly ObservableCollection<string> _dictionary = [];
     private StackPanel? _dictionaryList;
-    private SpeechRecognitionService _speech = new("ru");
+    private SpeechRecognitionService _speechRu = new("ru");
     private SpeechRecognitionService? _speechEn;
     private SpeechRecognitionService _activeSpeech;
     private string _language = "ru";
@@ -177,12 +177,9 @@ public partial class MainWindow : Window
         LoadData();
         Loc.SetLanguage(_language);
         Loc.ApplyCulture();
-        if (!string.Equals(_speech.Language, _speechLanguage, StringComparison.Ordinal))
-        {
-            _speech.Dispose();
-            _speech = new SpeechRecognitionService(_speechLanguage);
-        }
-        _activeSpeech = _speech;
+        // _speechRu is always Russian, _speechEn is always English.
+        // _activeSpeech selects which one is used for recognition.
+        _activeSpeech = _speechLanguage == "en" && _speechEn is not null ? _speechEn : _speechRu;
         CollectNavButtons();
         _recordingTimer.Tick += (_, _) => UpdateRecordingClock();
         _splashTimer.Tick += (_, _) => { _splashTimer.Stop(); SplashScreen.Visibility = Visibility.Collapsed; };
@@ -204,12 +201,14 @@ public partial class MainWindow : Window
                 _speechEn = new SpeechRecognitionService("en");
                 _ = _speechEn.PreloadAsync();
                 _bothModelsPreloaded = true;
+                // If the user saved English as their speech language, switch active service to it.
+                if (_speechLanguage == "en") _activeSpeech = _speechEn;
             }
         };
         SplashScreen.Visibility = Visibility.Visible;
         _splashTimer.Start();
         // Load the selected acoustic model in the background so the first dictation is transcribed instantly.
-        _ = _speech.PreloadAsync();
+        _ = _speechRu.PreloadAsync();
     }
 
     private void InitializeWindowsIntegration()
@@ -572,7 +571,7 @@ public partial class MainWindow : Window
         if (_transcriptionTask is not null || _isTranscribing)
         {
             try { _transcriptionTask?.Wait(TimeSpan.FromSeconds(3)); } catch { }
-            _speech.Dispose();
+            _speechRu.Dispose();
             _speechEn?.Dispose();
         }
         var handle = new WindowInteropHelper(this).Handle;
@@ -583,12 +582,6 @@ public partial class MainWindow : Window
         _hotkeyRegistrations.Clear();
         if (_floatingWindow is not null) { try { _floatingWindow.Close(); } catch { } _floatingWindow = null; }
         if (_audioPlayer is not null) { try { _audioPlayer.Close(); } catch { } _audioPlayer = null; }
-        if (_transcriptionTask is not null || _isTranscribing)
-        {
-            try { _transcriptionTask?.Wait(TimeSpan.FromSeconds(3)); } catch { }
-            _speech.Dispose();
-            _speechEn?.Dispose();
-        }
         try { SaveData(); } catch { }
     }
 
@@ -2941,7 +2934,7 @@ public partial class MainWindow : Window
         }
         _speechLanguage = language;
         SaveSettings();
-        _activeSpeech = language == "en" ? (_speechEn ?? new SpeechRecognitionService("en")) : _speech;
+        _activeSpeech = language == "en" ? (_speechEn ??= new SpeechRecognitionService("en")) : _speechRu;
         if (!_activeSpeech.IsLoaded) _ = _activeSpeech.PreloadAsync();
         ShowSettings();
     }
