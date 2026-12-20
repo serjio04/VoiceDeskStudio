@@ -1276,20 +1276,21 @@ public partial class MainWindow : Window
                 var bodyPanel = new StackPanel { Orientation = Orientation.Vertical };
                 bodyPanel.Children.Add(SessionSummary(session));
 
-                // Regular checkbox for trash multi-select
+                // Styled checkbox for trash multi-select
                 var selectCheck = new CheckBox
                 {
                     IsChecked = _selectedSessionIds.Contains(session.Id),
                     Margin = new Thickness(8, 0, 0, 0),
                     VerticalAlignment = VerticalAlignment.Center,
+                    Style = (Style)Application.Current.FindResource("SelectionCheck"),
                 };
-                selectCheck.SetResourceReference(Control.ForegroundProperty, "MutedInk");
-                selectCheck.Click += (_, _) =>
+                void ToggleTrashSelection()
                 {
                     if (selectCheck.IsChecked == true) _selectedSessionIds.Add(session.Id);
                     else _selectedSessionIds.Remove(session.Id);
                     UpdateTrashBulkBar(emptyTrash, selectAllTrash, selectNoneTrash, deleteSelectedTrash);
-                };
+                }
+                selectCheck.Click += (_, _) => ToggleTrashSelection();
 
                 var actions = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
                 actions.Children.Add(ActionButton("Восстановить", () =>
@@ -1321,6 +1322,7 @@ public partial class MainWindow : Window
                     CornerRadius = new CornerRadius(12),
                     Padding = new Thickness(16, 14, 16, 10),
                     Margin = new Thickness(0, 0, 0, 10),
+                    Cursor = Cursors.Hand,
                 };
                 var cardContent = new StackPanel { Orientation = Orientation.Vertical };
                 cardContent.Children.Add(bodyPanel);
@@ -1348,6 +1350,15 @@ public partial class MainWindow : Window
                 {
                     card.Background = ResBrush("Surface");
                     card.BorderBrush = ResBrush("Border");
+                };
+
+                // Click on card toggles selection (unless clicking a button)
+                card.PreviewMouseLeftButtonDown += (_, args) =>
+                {
+                    if (IsInteractiveSource(args.OriginalSource)) return;
+                    selectCheck.IsChecked = selectCheck.IsChecked != true;
+                    ToggleTrashSelection();
+                    args.Handled = true;
                 };
 
                 panel.Children.Add(card);
@@ -2829,20 +2840,21 @@ public partial class MainWindow : Window
     {
         var body = SessionSummary(session);
 
-        // Regular checkbox for selection
+        // Styled checkbox for selection
         var selectCheck = new CheckBox
         {
             IsChecked = _selectedSessionIds.Contains(session.Id),
             Margin = new Thickness(8, 0, 0, 0),
             VerticalAlignment = VerticalAlignment.Center,
+            Style = (Style)Application.Current.FindResource("SelectionCheck"),
         };
-        selectCheck.SetResourceReference(Control.ForegroundProperty, "MutedInk");
-        selectCheck.Click += (_, _) =>
+        void ToggleSelection()
         {
             if (selectCheck.IsChecked == true) _selectedSessionIds.Add(session.Id);
             else _selectedSessionIds.Remove(session.Id);
             UpdateBulkBar(bulkBar, selectAll, selectNone, deleteSelected);
-        };
+        }
+        selectCheck.Click += (_, _) => ToggleSelection();
 
         var bodyPanel = new StackPanel { Orientation = Orientation.Vertical };
         bodyPanel.Children.Add(body);
@@ -2856,6 +2868,7 @@ public partial class MainWindow : Window
             CornerRadius = new CornerRadius(12),
             Padding = new Thickness(16, 13, 16, includeActions ? 8 : 13),
             Margin = new Thickness(0, 0, 0, 10),
+            Cursor = Cursors.Hand,
             Child = bodyPanel,
         };
 
@@ -2869,6 +2882,15 @@ public partial class MainWindow : Window
         {
             rowHost.Background = ResBrush("Surface");
             rowHost.BorderBrush = ResBrush("Border");
+        };
+
+        // Click on row toggles selection (unless clicking a button)
+        rowHost.PreviewMouseLeftButtonDown += (_, args) =>
+        {
+            if (IsInteractiveSource(args.OriginalSource)) return;
+            selectCheck.IsChecked = selectCheck.IsChecked != true;
+            ToggleSelection();
+            args.Handled = true;
         };
 
         if (includeActions)
