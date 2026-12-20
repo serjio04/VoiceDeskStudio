@@ -21,6 +21,7 @@ public sealed class SpeechRecognitionService : IDisposable
     private readonly object _decodeLock = new();
     private OfflineRecognizer? _recognizer;
     private Task? _preloadTask;
+    private bool _disposed;
 
     public SpeechRecognitionService(string? language = null, string? modelDirectory = null)
     {
@@ -64,6 +65,7 @@ public sealed class SpeechRecognitionService : IDisposable
     {
         lock (_loadLock)
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             if (_recognizer is not null) return _recognizer;
             if (!IsModelAvailable)
                 throw new FileNotFoundException($"Speech recognition model files are missing. Expected files: {string.Join(", ", ModelFiles)} in {_modelDirectory}.");
@@ -100,11 +102,10 @@ public sealed class SpeechRecognitionService : IDisposable
         if (samples.Length == 0)
             return new SpeechRecognitionOutcome("", [], 1);
         var duration = samples.Length / (double)SampleRate;
-        var recognizer = EnsureRecognizer();
-
         string text;
         lock (_decodeLock)
         {
+            var recognizer = EnsureRecognizer();
             using var stream = recognizer.CreateStream();
             if (samples.Length > 0) stream.AcceptWaveform(SampleRate, samples);
             recognizer.Decode(stream);
@@ -142,8 +143,12 @@ public sealed class SpeechRecognitionService : IDisposable
 
     public void Dispose()
     {
+        // A decode may still be using the native recognizer when the window closes.
+        lock (_decodeLock)
         lock (_loadLock)
         {
+            if (_disposed) return;
+            _disposed = true;
             _recognizer?.Dispose();
             _recognizer = null;
         }

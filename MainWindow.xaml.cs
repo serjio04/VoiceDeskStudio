@@ -417,8 +417,22 @@ public partial class MainWindow : Window
         Directory.CreateDirectory(_dataDirectory);
         WriteJsonAtomically(Path.Combine(_dataDirectory, "sessions.json"), _sessions);
         WriteJsonAtomically(Path.Combine(_dataDirectory, "dictionary.json"), _dictionary);
-        WriteJsonAtomically(Path.Combine(_dataDirectory, "settings.json"), new StudioSettings { CloseToTray = _closeToTray, AutoInsert = _autoInsert, AutoPlayLatest = _autoPlayLatest, DarkTheme = _darkTheme, MicrophoneIndex = _selectedMicrophoneIndex, NormalizePunctuation = _normalizePunctuation, RemoveFillers = _removeFillers, SampleRate = _sampleRate, Channels = _channels, Language = _language, SpeechLanguage = _speechLanguage, FloatingTopmost = _floatingTopmost, FloatingLeft = _floatingLeft, FloatingTop = _floatingTop });
+        SaveSettings();
         WriteJsonAtomically(Path.Combine(_dataDirectory, "trash.json"), _trash);
+    }
+
+    private void SaveSettings()
+    {
+        Directory.CreateDirectory(_dataDirectory);
+        WriteJsonAtomically(Path.Combine(_dataDirectory, "settings.json"), new StudioSettings
+        {
+            CloseToTray = _closeToTray, AutoInsert = _autoInsert, AutoPlayLatest = _autoPlayLatest,
+            DarkTheme = _darkTheme, MicrophoneIndex = _selectedMicrophoneIndex,
+            NormalizePunctuation = _normalizePunctuation, RemoveFillers = _removeFillers,
+            SampleRate = _sampleRate, Channels = _channels, Language = _language,
+            SpeechLanguage = _speechLanguage, FloatingTopmost = _floatingTopmost,
+            FloatingLeft = _floatingLeft, FloatingTop = _floatingTop
+        });
     }
 
     private static void WriteJsonAtomically<T>(string path, T value)
@@ -607,7 +621,8 @@ public partial class MainWindow : Window
         _isTranscribing = true;
         try
         {
-            var task = Task.Run(() => _speech.Transcribe(audioPath));
+            var speech = _speech;
+            var task = Task.Run(() => speech.Transcribe(audioPath));
             _transcriptionTask = task;
             _transcriptionSession = session;
             _transcriptionFromRecording = true;
@@ -878,13 +893,13 @@ public partial class MainWindow : Window
         var rateStack = new StackPanel { Margin = new Thickness(0, 0, 5, 0) };
         rateStack.Children.Add(FieldLabel("ЧАСТОТА, ГЦ"));
         var sampleRatePicker = new System.Windows.Controls.ComboBox { ItemsSource = new[] { 16000, 44100, 48000 }, SelectedItem = _sampleRate, Margin = new Thickness(0, 6, 0, 0) };
-        sampleRatePicker.SelectionChanged += (_, _) => { if (sampleRatePicker.SelectedItem is int sampleRate) { _sampleRate = sampleRate; SaveData(); } };
+        sampleRatePicker.SelectionChanged += (_, _) => { if (sampleRatePicker.SelectedItem is int sampleRate) { _sampleRate = sampleRate; SaveSettings(); } };
         rateStack.Children.Add(sampleRatePicker);
         Grid.SetColumn(rateStack, 0); pair.Children.Add(rateStack);
         var channelStack = new StackPanel { Margin = new Thickness(5, 0, 0, 0) };
         channelStack.Children.Add(FieldLabel("КАНАЛЫ"));
         var channelsPicker = new System.Windows.Controls.ComboBox { ItemsSource = new[] { Loc.T("Моно"), Loc.T("Стерео") }, SelectedIndex = _channels - 1, Margin = new Thickness(0, 6, 0, 0) };
-        channelsPicker.SelectionChanged += (_, _) => { if (channelsPicker.SelectedIndex >= 0) { _channels = channelsPicker.SelectedIndex + 1; SaveData(); } };
+        channelsPicker.SelectionChanged += (_, _) => { if (channelsPicker.SelectedIndex >= 0) { _channels = channelsPicker.SelectedIndex + 1; SaveSettings(); } };
         channelStack.Children.Add(channelsPicker);
         Grid.SetColumn(channelStack, 1); pair.Children.Add(channelStack);
         panel.Children.Add(pair);
@@ -1348,14 +1363,14 @@ public partial class MainWindow : Window
             {
                 _floatingTopmost = !_floatingTopmost;
                 if (_floatingWindow is not null) _floatingWindow.Topmost = _floatingTopmost;
-                SaveData();
+                SaveSettings();
             }))));
 
         panel.Children.Add(SettingsGroup("РАСШИФРОВКА",
-            ("Вставка в активное окно", "Вставлять готовый текст, только если целевое приложение осталось активным.", SwitchToggle(_autoInsert, () => { _autoInsert = !_autoInsert; SaveData(); })),
-            ("Чистый текст", "Убирать слова-паразиты из итоговой расшифровки.", SwitchToggle(_removeFillers, () => { _removeFillers = !_removeFillers; SaveData(); })),
-            ("Пунктуация", "Нормализовать пробелы перед знаками препинания.", SwitchToggle(_normalizePunctuation, () => { _normalizePunctuation = !_normalizePunctuation; SaveData(); })),
-            ("Автовоспроизведение записи", "Начинать прослушивание после расшифровки в голосовой студии.", SwitchToggle(_autoPlayLatest, () => { _autoPlayLatest = !_autoPlayLatest; SaveData(); }))));
+            ("Вставка в активное окно", "Вставлять готовый текст, только если целевое приложение осталось активным.", SwitchToggle(_autoInsert, () => { _autoInsert = !_autoInsert; SaveSettings(); })),
+            ("Чистый текст", "Убирать слова-паразиты из итоговой расшифровки.", SwitchToggle(_removeFillers, () => { _removeFillers = !_removeFillers; SaveSettings(); })),
+            ("Пунктуация", "Нормализовать пробелы перед знаками препинания.", SwitchToggle(_normalizePunctuation, () => { _normalizePunctuation = !_normalizePunctuation; SaveSettings(); })),
+            ("Автовоспроизведение записи", "Начинать прослушивание после расшифровки в голосовой студии.", SwitchToggle(_autoPlayLatest, () => { _autoPlayLatest = !_autoPlayLatest; SaveSettings(); }))));
 
         panel.Children.Add(SettingsGroup("ГОРЯЧИЕ КЛАВИШИ",
             ("Ctrl + Shift + Space", "Начинает диктовку. Во время записи ставит её на паузу, при повторном нажатии продолжает.", new Border()),
@@ -1473,7 +1488,8 @@ public partial class MainWindow : Window
         UpdateStudioState();
 
         var audioPath = session.AudioPath;
-        var task = Task.Run(() => _speech.Transcribe(audioPath));
+        var speech = _speech;
+        var task = Task.Run(() => speech.Transcribe(audioPath));
         _transcriptionTask = task;
         _ = ObserveTranscriptionAsync(task, session, fromRecording);
     }
@@ -1730,7 +1746,7 @@ public partial class MainWindow : Window
     }
 
     private int GetSelectedMicrophoneIndex() => WaveIn.DeviceCount == 0 ? -1 : Math.Clamp(_selectedMicrophoneIndex, 0, WaveIn.DeviceCount - 1);
-    private int SelectedMicrophoneIndex { set { _selectedMicrophoneIndex = value; SaveData(); } }
+    private int SelectedMicrophoneIndex { set { _selectedMicrophoneIndex = value; SaveSettings(); } }
     private string GetMicrophoneName()
     {
         var index = GetSelectedMicrophoneIndex();
@@ -1765,7 +1781,7 @@ public partial class MainWindow : Window
                 _floatingTopmost = topmost;
                 _floatingLeft = left;
                 _floatingTop = top;
-                SaveData();
+                SaveSettings();
             });
         _floatingWindow.Closed += (_, _) => _floatingWindow = null;
         _floatingWindow.SetState(_isRecording, _isPaused, _isTranscribing);
@@ -2236,7 +2252,7 @@ public partial class MainWindow : Window
         }
         Background = Brush("WindowBackground"); Foreground = Brush("Ink");
         UpdateWindowChromeTheme();
-        SaveData();
+        SaveSettings();
         Navigate(_currentPage);
     }
 
@@ -2843,7 +2859,7 @@ public partial class MainWindow : Window
         _language = language;
         Loc.SetLanguage(language);
         Loc.ApplyCulture();
-        SaveData();
+        SaveSettings();
         Loc.Apply(this);
         if (_sidebarTier >= 0) ApplySidebarTier(_sidebarTier);
         RefreshMicrophoneStatus();
@@ -2867,7 +2883,7 @@ public partial class MainWindow : Window
             return;
         }
         _speechLanguage = language;
-        SaveData();
+        SaveSettings();
         _speech.Dispose();
         _speech = new SpeechRecognitionService(language);
         _ = _speech.PreloadAsync();

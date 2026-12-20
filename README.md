@@ -122,10 +122,11 @@ VoiceDesk Studio превращает записи с микрофона в те
 ```powershell
 dotnet restore
 dotnet build -c Release
+dotnet run --project tests/VoiceDeskStudio.Tests -c Release
 .\installer\build-installer.ps1
 ```
 
-Скрипт публикует приложение с .NET Runtime и собирает установщик. Результаты обновляются в папке `release`.
+Команда проверки запускает базовые тесты выбора языка и наличия моделей. Скрипт публикует приложение с .NET Runtime и собирает установщик. Результаты обновляются в папке `release`.
 
 ```text
 release/
