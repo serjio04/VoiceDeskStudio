@@ -1272,13 +1272,17 @@ public partial class MainWindow : Window
             panel.Children.Add(new TextBlock { Text = "Удалённые диктовки хранятся вместе с аудио, пока вы не удалите их навсегда.", FontSize = 12, Foreground = Brush("MutedInk"), Margin = new Thickness(2, 0, 0, 12), TextWrapping = TextWrapping.Wrap });
             foreach (var session in _trash.ToList())
             {
-                var actions = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
-                // Checkbox for trash multi-select
+                var bodyPanel = new StackPanel();
+
+                // Checkbox for trash multi-select - styled like app toggle
                 var selectCheck = new CheckBox
                 {
                     IsChecked = _selectedSessionIds.Contains(session.Id),
                     Margin = new Thickness(0, 0, 8, 0),
                     VerticalAlignment = VerticalAlignment.Center,
+                    Width = 44,
+                    Height = 24,
+                    Style = (Style)Application.Current.FindResource("SwitchToggle"),
                 };
                 selectCheck.SetResourceReference(Control.ForegroundProperty, "MutedInk");
                 selectCheck.Click += (_, _) =>
@@ -1287,7 +1291,9 @@ public partial class MainWindow : Window
                     else _selectedSessionIds.Remove(session.Id);
                     UpdateTrashBulkBar(emptyTrash, selectAllTrash, selectNoneTrash, deleteSelectedTrash);
                 };
-                actions.Children.Add(selectCheck);
+                bodyPanel.Children.Add(selectCheck);
+
+                var actions = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
                 actions.Children.Add(ActionButton("Восстановить", () =>
                 {
                     _trash.Remove(session);
@@ -1307,10 +1313,43 @@ public partial class MainWindow : Window
                 }, margin: new Thickness(0, 0, 6, 6), compact: true);
                 delete.SetResourceReference(Control.ForegroundProperty, "Error");
                 actions.Children.Add(delete);
-                var card = new Border { Background = Brush("Surface"), BorderBrush = Brush("Border"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Padding = new Thickness(16, 14, 16, 10), Margin = new Thickness(0, 0, 0, 10) };
-                var content = SessionSummary(session);
-                content.Children.Add(actions);
-                card.Child = content;
+
+                // Card with hover effect and click to toggle selection
+                var card = new Border
+                {
+                    Background = ResBrush("Surface"),
+                    BorderBrush = ResBrush("Border"),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(12),
+                    Padding = new Thickness(16, 14, 16, 10),
+                    Margin = new Thickness(0, 0, 0, 10),
+                    Cursor = Cursors.Hand,
+                };
+                var cardContent = new StackPanel { Orientation = Orientation.Vertical };
+                cardContent.Children.Add(bodyPanel);
+                cardContent.Children.Add(actions);
+                card.Child = cardContent;
+
+                card.MouseEnter += (_, _) =>
+                {
+                    card.Background = ResBrush("HoverSurface");
+                    card.BorderBrush = ResBrush("Accent");
+                };
+                card.MouseLeave += (_, _) =>
+                {
+                    card.Background = ResBrush("Surface");
+                    card.BorderBrush = ResBrush("Border");
+                };
+                card.MouseLeftButtonDown += (_, args) =>
+                {
+                    if (args.OriginalSource is Button || args.OriginalSource is CheckBox) return;
+                    selectCheck.IsChecked = !selectCheck.IsChecked;
+                    if (selectCheck.IsChecked == true) _selectedSessionIds.Add(session.Id);
+                    else _selectedSessionIds.Remove(session.Id);
+                    UpdateTrashBulkBar(emptyTrash, selectAllTrash, selectNoneTrash, deleteSelectedTrash);
+                    args.Handled = true;
+                };
+
                 panel.Children.Add(card);
             }
         }
@@ -2789,24 +2828,66 @@ public partial class MainWindow : Window
     private UIElement SessionRow(DictationSession session, bool includeActions, StackPanel? bulkBar = null, Button? selectAll = null, Button? selectNone = null, Button? deleteSelected = null)
     {
         var body = SessionSummary(session);
+
+        // Selection checkbox styled like app toggle switch
+        var selectCheck = new CheckBox
+        {
+            IsChecked = _selectedSessionIds.Contains(session.Id),
+            Margin = new Thickness(0, 0, 8, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Width = 44,
+            Height = 24,
+            Style = (Style)Application.Current.FindResource("SwitchToggle"),
+        };
+        selectCheck.SetResourceReference(Control.ForegroundProperty, "MutedInk");
+        selectCheck.Click += (_, _) =>
+        {
+            if (selectCheck.IsChecked == true) _selectedSessionIds.Add(session.Id);
+            else _selectedSessionIds.Remove(session.Id);
+            UpdateBulkBar(bulkBar, selectAll, selectNone, deleteSelected);
+        };
+
+        var bodyPanel = new StackPanel { Orientation = Orientation.Vertical };
+        bodyPanel.Children.Add(body);
+
+        // Main row: clickable anywhere except action buttons to toggle selection
+        var rowHost = new Border
+        {
+            Background = ResBrush("Surface"),
+            BorderBrush = ResBrush("Border"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(16, 13, 16, includeActions ? 8 : 13),
+            Margin = new Thickness(0, 0, 0, 10),
+            Cursor = Cursors.Hand,
+            Child = bodyPanel,
+        };
+
+        // Hover effect
+        rowHost.MouseEnter += (_, _) =>
+        {
+            rowHost.Background = ResBrush("HoverSurface");
+            rowHost.BorderBrush = ResBrush("Accent");
+        };
+        rowHost.MouseLeave += (_, _) =>
+        {
+            rowHost.Background = ResBrush("Surface");
+            rowHost.BorderBrush = ResBrush("Border");
+        };
+
+        // Click anywhere on row (except buttons) toggles selection
+        rowHost.MouseLeftButtonDown += (_, args) =>
+        {
+            if (args.OriginalSource is Button || args.OriginalSource is CheckBox) return;
+            selectCheck.IsChecked = !selectCheck.IsChecked;
+            if (selectCheck.IsChecked == true) _selectedSessionIds.Add(session.Id);
+            else _selectedSessionIds.Remove(session.Id);
+            UpdateBulkBar(bulkBar, selectAll, selectNone, deleteSelected);
+            args.Handled = true;
+        };
+
         if (includeActions)
         {
-            // Checkbox for multi-select
-            var selectCheck = new CheckBox
-            {
-                IsChecked = _selectedSessionIds.Contains(session.Id),
-                Margin = new Thickness(0, 0, 8, 0),
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            selectCheck.SetResourceReference(Control.ForegroundProperty, "MutedInk");
-            selectCheck.Click += (_, _) =>
-            {
-                if (selectCheck.IsChecked == true) _selectedSessionIds.Add(session.Id);
-                else _selectedSessionIds.Remove(session.Id);
-                UpdateBulkBar(bulkBar, selectAll, selectNone, deleteSelected);
-            };
-            body.Children.Insert(0, selectCheck);
-
             var actions = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
             var open = ActionButton("Открыть", () => OpenSessionInEditor(session), compact: true, margin: new Thickness(0, 0, 6, 6));
             open.ToolTip = "Открыть текст сессии в редакторе";
@@ -2832,18 +2913,10 @@ public partial class MainWindow : Window
             }, compact: true, margin: new Thickness(0, 0, 6, 6));
             remove.Style = (Style)FindResource("SmallDangerButton");
             actions.Children.Add(remove);
-            body.Children.Add(actions);
+            bodyPanel.Children.Add(actions);
         }
-        return new Border
-        {
-            Background = ResBrush("Surface"),
-            BorderBrush = ResBrush("Border"),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(12),
-            Padding = new Thickness(16, 13, 16, includeActions ? 8 : 13),
-            Margin = new Thickness(0, 0, 0, 10),
-            Child = body
-        };
+
+        return rowHost;
     }
 
     private static Grid SearchField(string placeholder, out TextBox box)
