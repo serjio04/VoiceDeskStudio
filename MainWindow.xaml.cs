@@ -46,8 +46,11 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<string> _dictionary = [];
     private StackPanel? _dictionaryList;
     private SpeechRecognitionService _speech = new("ru");
+    private SpeechRecognitionService? _speechEn;
+    private SpeechRecognitionService _activeSpeech;
     private string _language = "ru";
     private string _speechLanguage = "ru";
+    private bool _bothModelsPreloaded;
     private Task<SpeechRecognitionOutcome>? _transcriptionTask;
     private DictationSession? _transcriptionSession;
     private bool _transcriptionFromRecording;
@@ -179,6 +182,7 @@ public partial class MainWindow : Window
             _speech.Dispose();
             _speech = new SpeechRecognitionService(_speechLanguage);
         }
+        _activeSpeech = _speech;
         CollectNavButtons();
         _recordingTimer.Tick += (_, _) => UpdateRecordingClock();
         _splashTimer.Tick += (_, _) => { _splashTimer.Stop(); SplashScreen.Visibility = Visibility.Collapsed; };
@@ -194,6 +198,13 @@ public partial class MainWindow : Window
             _responsiveInitialized = true;
 
             ApplyResponsiveLayout();
+            // Preload both recognition models (Russian + English) so language switching is instant.
+            if (!_bothModelsPreloaded)
+            {
+                _speechEn = new SpeechRecognitionService("en");
+                _ = _speechEn.PreloadAsync();
+                _bothModelsPreloaded = true;
+            }
         };
         SplashScreen.Visibility = Visibility.Visible;
         _splashTimer.Start();
@@ -562,6 +573,7 @@ public partial class MainWindow : Window
         {
             try { _transcriptionTask?.Wait(TimeSpan.FromSeconds(3)); } catch { }
             _speech.Dispose();
+            _speechEn?.Dispose();
         }
         var handle = new WindowInteropHelper(this).Handle;
         if (handle != IntPtr.Zero)
@@ -575,6 +587,7 @@ public partial class MainWindow : Window
         {
             try { _transcriptionTask?.Wait(TimeSpan.FromSeconds(3)); } catch { }
             _speech.Dispose();
+            _speechEn?.Dispose();
         }
         try { SaveData(); } catch { }
     }
@@ -653,7 +666,7 @@ public partial class MainWindow : Window
         _isTranscribing = true;
         try
         {
-            var speech = _speech;
+            var speech = _activeSpeech;
             var task = Task.Run(() => speech.Transcribe(audioPath));
             _transcriptionTask = task;
             _transcriptionSession = session;
@@ -919,6 +932,25 @@ public partial class MainWindow : Window
         Grid.SetColumn(refresh, 1); micRow.Children.Add(refresh);
         panel.Children.Add(micRow);
 
+        // Language toggle for speech recognition (RU / EN)
+        var langRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
+        langRow.Children.Add(FieldLabel("ЯЗЫК РАСПОЗНАВАНИЯ"));
+        var langButton = ActionButton(
+            _speechLanguage == "en" ? "English (EN)" : "Русский (RU)",
+            () =>
+            {
+                var target = _speechLanguage == "en" ? "ru" : "en";
+                SwitchSpeechLanguage(target);
+                ShowStudio();
+            },
+            primary: _speechLanguage == "en", margin: new Thickness(8, 0, 0, 0), stretch: true);
+        langButton.MinHeight = 38;
+        langButton.ToolTip = _speechLanguage == "en"
+            ? "Переключить на русский язык распознавания"
+            : "Переключить на английский язык распознавания";
+        langRow.Children.Add(langButton);
+        panel.Children.Add(langRow);
+
         var pair = new Grid { Margin = new Thickness(0, 0, 0, 14) };
         pair.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         pair.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -954,9 +986,9 @@ public partial class MainWindow : Window
         floatingButton.ToolTip = "Открыть плавающую панель диктовки";
         quickRow.Children.Add(playLatest); quickRow.Children.Add(floatingButton); panel.Children.Add(quickRow);
 
-        var engineKey = _speechLanguage == "en"
-            ? (_isTranscribing ? "Локальная модель Zipformer Small English распознаёт запись…" : "Офлайн-распознавание английской речи: Zipformer Small English (sherpa-onnx). Интернет и языковые пакеты Windows не требуются.")
-            : (_isTranscribing ? "Локальная модель Vosk Small Russian распознаёт запись…" : "Офлайн-распознавание русской речи: Vosk Small Russian (sherpa-onnx). Интернет и языковые пакеты Windows не требуются.");
+        var engineKey = _isTranscribing
+            ? $"Локальная модель {_activeSpeech.ModelDisplayName} распознаёт запись…"
+            : $"Офлайн-распознавание: {_activeSpeech.EngineName}. Интернет и языковые пакеты Windows не требуются.";
         var engineNote = new Border { Background = Brush("SoftSurface"), CornerRadius = new CornerRadius(9), Padding = new Thickness(11, 9, 11, 9), Margin = new Thickness(0, 16, 0, 0) };
         engineNote.Child = new TextBlock { Text = Loc.T(engineKey), TextWrapping = TextWrapping.Wrap, FontSize = 10, LineHeight = 15, Foreground = Brush("MutedInk") }; panel.Children.Add(engineNote);
         controls.Child = panel;
@@ -1446,9 +1478,7 @@ public partial class MainWindow : Window
     {
         var panel = new StackPanel();
         panel.Children.Add(EmptyState("VoiceDesk Studio 1.2", "Рабочее пространство голосовой диктовки для Windows: локальное хранение, улучшенное офлайн-распознавание и горячая клавиша Ctrl + Shift + Space."));
-        panel.Children.Add(SettingRow("Приватность", _speechLanguage == "en"
-            ? "Аудио обрабатывается локальной моделью sherpa-onnx; файлы остаются в LocalAppData и не отправляются в облако."
-            : "Аудио обрабатывается локальной моделью Vosk (sherpa-onnx); файлы остаются в LocalAppData и не отправляются в облако.", "Открыть папку данных", OpenDataFolder));
+        panel.Children.Add(SettingRow("Приватность", "Аудио обрабатывается локальной моделью sherpa-onnx; файлы остаются в LocalAppData и не отправляются в облако.", "Открыть папку данных", OpenDataFolder));
         panel.Children.Add(SettingRow("Речевая модель", SpeechAppDescription(), "Проверить", CheckSpeechEngine));
         panel.Children.Add(SettingRow("Горячие клавиши", "Ctrl + Shift + Space — запись или пауза, Ctrl + Shift + Enter — завершить и сохранить.", "Проверить", CheckHotkeys));
         PageHost.Content = ScrollContent(panel);
@@ -1520,7 +1550,7 @@ public partial class MainWindow : Window
         UpdateStudioState();
 
         var audioPath = session.AudioPath;
-        var speech = _speech;
+        var speech = _activeSpeech;
         var task = Task.Run(() => speech.Transcribe(audioPath));
         _transcriptionTask = task;
         _ = ObserveTranscriptionAsync(task, session, fromRecording);
@@ -1555,7 +1585,7 @@ public partial class MainWindow : Window
             session.Title = FirstWords(processed, 7);
             session.OriginalText = outcome.Text;
             session.EditedText = processed;
-            session.Engine = _speech.EngineName;
+            session.Engine = _activeSpeech.EngineName;
             session.Segments = outcome.Segments.ToList();
             session.DurationSeconds = outcome.DurationSeconds;
             session.UpdatedAt = DateTime.Now;
@@ -1569,7 +1599,7 @@ public partial class MainWindow : Window
         }
         else
         {
-            session.Engine = _speech.EngineName;
+            session.Engine = _activeSpeech.EngineName;
             if (outcome is not null)
             {
                 session.DurationSeconds = outcome.DurationSeconds;
@@ -1736,7 +1766,7 @@ public partial class MainWindow : Window
             Id = Guid.NewGuid().ToString("N"), Title = string.IsNullOrWhiteSpace(content) ? Loc.F("Голосовая заметка · {0}", $"{DateTime.Now:dd MMM, HH:mm}") : FirstWords(content, 7),
             CreatedAt = DateTime.Now, EditedText = content, OriginalText = originalText ?? content,
             DurationSeconds = duration,
-            AudioPath = audioPath, Engine = _speech.EngineName, SampleRate = _sampleRate,
+            AudioPath = audioPath, Engine = _activeSpeech.EngineName, SampleRate = _sampleRate,
             Segments = segments ?? []
         };
         _sessions.Insert(0, session);
@@ -2193,21 +2223,21 @@ public partial class MainWindow : Window
 
     private async void CheckSpeechEngine()
     {
-        if (!_speech.IsModelAvailable)
+        if (!_activeSpeech.IsModelAvailable)
         {
-            Dialogs.Warn(this, "Распознавание речи", Loc.F("Файлы модели распознавания речи не найдены.\n\nОжидаемая папка:\n{0}\n\nПереустановите VoiceDesk Studio.", _speech.ModelDirectory));
+            Dialogs.Warn(this, "Распознавание речи", Loc.F("Файлы модели распознавания речи не найдены.\n\nОжидаемая папка:\n{0}\n\nПереустановите VoiceDesk Studio.", _activeSpeech.ModelDirectory));
             return;
         }
         try
         {
             Cursor = Cursors.Wait;
-            await _speech.PreloadAsync();
-            if (!_speech.IsLoaded)
+            await _activeSpeech.PreloadAsync();
+            if (!_activeSpeech.IsLoaded)
             {
-                Dialogs.Warn(this, "Распознавание речи", Loc.F("Не удалось загрузить модель распознавания речи.\n\n{0}", _speech.LoadError ?? Loc.T("Неизвестная ошибка")));
+                Dialogs.Warn(this, "Распознавание речи", Loc.F("Не удалось загрузить модель распознавания речи.\n\n{0}", _activeSpeech.LoadError ?? Loc.T("Неизвестная ошибка")));
                 return;
             }
-            Dialogs.Info(this, "Распознавание речи", Loc.F("Модель распознавания речи готова к работе.\n\nДвижок: {0}\nМодель: {1}\nПапка модели: {2}", _speech.EngineName, _speech.ModelDisplayName, _speech.ModelDirectory));
+            Dialogs.Info(this, "Распознавание речи", Loc.F("Модель распознавания речи готова к работе.\n\nДвижок: {0}\nМодель: {1}\nПапка модели: {2}", _activeSpeech.EngineName, _activeSpeech.ModelDisplayName, _activeSpeech.ModelDirectory));
         }
         finally { Cursor = Cursors.Arrow; }
     }
@@ -2911,15 +2941,12 @@ public partial class MainWindow : Window
         }
         _speechLanguage = language;
         SaveSettings();
-        _speech.Dispose();
-        _speech = new SpeechRecognitionService(language);
-        _ = _speech.PreloadAsync();
+        _activeSpeech = language == "en" ? (_speechEn ?? new SpeechRecognitionService("en")) : _speech;
+        if (!_activeSpeech.IsLoaded) _ = _activeSpeech.PreloadAsync();
         ShowSettings();
     }
 
-    private string SpeechAppDescription() => _speechLanguage == "en"
-        ? Loc.T("Английская модель Zipformer Small English (int8 ONNX) встроена в приложение и работает без интернета.")
-        : Loc.T("Русская модель Vosk Small Russian (Zipformer2, int8 ONNX) встроена в приложение и работает без интернета.");
+    private string SpeechAppDescription() => Loc.F("Активная модель: {0} — {1}", _activeSpeech.EngineName, _activeSpeech.ModelDisplayName);
 
     private void SetTranscriptText(string text)
     {

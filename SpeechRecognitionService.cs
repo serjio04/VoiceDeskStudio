@@ -60,7 +60,7 @@ public sealed class SpeechRecognitionService : IDisposable
     public static string NormalizeLanguage(string? language) =>
         string.Equals(language, "en", StringComparison.OrdinalIgnoreCase) ? "en" : "ru";
 
-    public string Language { get; }
+    public string Language { get; private set; }
     public string EngineName { get; private set; }
     public string ModelDisplayName { get; private set; }
     public string ModelDirectory { get; private set; }
@@ -82,6 +82,43 @@ public sealed class SpeechRecognitionService : IDisposable
                 try { EnsureRecognizer(); }
                 catch { }
             });
+        }
+    }
+
+    /// <summary>
+    /// Switches the recognition language and reloads the appropriate model.
+    /// Returns true if the language was changed and the new model loaded successfully.
+    /// </summary>
+    public bool SwitchLanguage(string language)
+    {
+        var target = NormalizeLanguage(language);
+        if (target == Language && IsLoaded) return true;
+
+        lock (_loadLock)
+        {
+            // Dispose current recognizer
+            _recognizer?.Dispose();
+            _recognizer = null;
+            _preloadTask = null;
+
+            Language = target;
+            var models = Language == "en" ? EnglishModels : RussianModels;
+            var (folder, engine, display) = models[0];
+            ModelDirectory = Path.Combine(AppContext.BaseDirectory, "Models", folder);
+            EngineName = engine;
+            ModelDisplayName = display;
+            LoadError = null;
+
+            try
+            {
+                EnsureRecognizer();
+                return true;
+            }
+            catch (Exception exception)
+            {
+                LoadError = exception.Message;
+                return false;
+            }
         }
     }
 
@@ -127,8 +164,8 @@ public sealed class SpeechRecognitionService : IDisposable
                     config.ModelConfig.NumThreads = Math.Clamp(Environment.ProcessorCount, 2, 8);
                     config.ModelConfig.Provider = "cpu";
                     config.ModelConfig.Debug = 0;
-                    // Use beam search for better accuracy instead of greedy search
-                    config.DecodingMethod = "beam_search";
+                    // Note: sherpa-onnx 2.0.4 supports greedy_search; beam_search is not available in this version.
+                    config.DecodingMethod = "greedy_search";
                     _recognizer = new OfflineRecognizer(config);
                     LoadError = null;
                     EngineName = Language == "en"
