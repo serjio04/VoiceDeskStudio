@@ -64,6 +64,7 @@ public partial class MainWindow : Window
     private TextBox? _editor;
     private DictationSession? _editorSession;
     private readonly DispatcherTimer _editorSaveTimer = new() { Interval = TimeSpan.FromMilliseconds(650) };
+    private readonly DispatcherTimer _copyNoticeTimer = new() { Interval = TimeSpan.FromMilliseconds(1800) };
     private TextBlock? _liveTranscript;
     private TextBlock? _recordingState;
     private TextBlock? _recordingClock;
@@ -162,6 +163,12 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        _copyNoticeTimer.Tick += (_, _) => { _copyNoticeTimer.Stop(); CopyNotice.Visibility = Visibility.Collapsed; };
+        CommandManager.AddPreviewExecutedHandler(this, (_, args) =>
+        {
+            if (args.Command == ApplicationCommands.Copy)
+                Dispatcher.BeginInvoke(() => ShowCopyNotice(), DispatcherPriority.Background);
+        });
 
         Directory.CreateDirectory(Path.Combine(_dataDirectory, "Audio"));
         LoadData();
@@ -632,12 +639,22 @@ public partial class MainWindow : Window
 
     private void FloatingStatus(string text) => _floatingWindow?.SetNotice(text);
 
+    private void ShowCopyNotice()
+    {
+        if (!IsVisible || WindowState == WindowState.Minimized) return;
+        CopyNoticeText.Text = Loc.T("✓  Текст скопирован");
+        CopyNotice.Visibility = Visibility.Visible;
+        _copyNoticeTimer.Stop();
+        _copyNoticeTimer.Start();
+    }
+
     private bool CopyToClipboard(string? text)
     {
         if (string.IsNullOrEmpty(text)) return false;
         try
         {
             System.Windows.Clipboard.SetText(text);
+            ShowCopyNotice();
             return true;
         }
         catch (Exception exception)
@@ -1053,7 +1070,7 @@ public partial class MainWindow : Window
         toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var tools = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Left };
-        tools.Children.Add(ActionButton("Копировать", () => { if (_editor is not null) System.Windows.Clipboard.SetText(_editor.SelectedText.Length > 0 ? _editor.SelectedText : _editor.Text); }, margin: new Thickness(0, 0, 8, 0)));
+        tools.Children.Add(ActionButton("Копировать", () => { if (_editor is not null) CopyToClipboard(_editor.SelectedText.Length > 0 ? _editor.SelectedText : _editor.Text); }, margin: new Thickness(0, 0, 8, 0)));
         tools.Children.Add(ActionButton("Открыть текст…", ImportEditorText, margin: new Thickness(0, 0, 8, 0)));
         tools.Children.Add(ActionButton("Экспорт…", ExportEditorText, margin: new Thickness(0, 0, 0, 0)));
         toolbar.Children.Add(tools);

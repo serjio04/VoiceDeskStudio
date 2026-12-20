@@ -106,6 +106,13 @@
             </StackPanel>
         </Border>
 
+        <Border x:Name="CopyNotice" Grid.RowSpan="2" Grid.ColumnSpan="2"
+                HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="20"
+                Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}"
+                BorderThickness="1" CornerRadius="10" Padding="16,10"
+                Visibility="Collapsed" IsHitTestVisible="False" Panel.ZIndex="40">
+            <TextBlock x:Name="CopyNoticeText" Text="✓  Текст скопирован" FontSize="13" FontWeight="SemiBold"/>
+        </Border>
         <!-- Morph snapshot layer for minimize / maximize / restore transitions -->
         <Canvas x:Name="TransitionCanvas" Grid.RowSpan="2" Grid.ColumnSpan="2" IsHitTestVisible="False" ClipToBounds="True" Visibility="Collapsed" Panel.ZIndex="30"/>
     </Grid>
