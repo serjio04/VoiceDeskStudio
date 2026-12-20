@@ -821,36 +821,41 @@ public partial class MainWindow : Window
         var seconds = allSessions.Sum(session => session.DurationSeconds);
         var todayWords = allSessions.Where(session => session.CreatedAt.Date == DateTime.Today).Sum(session => CountWords(session.EditedText));
         var latestSession = allSessions.OrderByDescending(session => session.CreatedAt).FirstOrDefault();
-        var content = new StackPanel();
-        content.Children.Add(new TextBlock { Text = "Голосовые заметки без потери фокуса.", FontSize = 15, Foreground = Brush("MutedInk"), Margin = new Thickness(0, 0, 0, 20), TextWrapping = TextWrapping.Wrap });
 
-        var stats = new UniformGrid { Columns = 4, Margin = new Thickness(0, 0, 0, 18) };
+        // Use Grid with Auto rows so nothing scrolls on the main page
+        var content = new Grid();
+        content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var stats = new UniformGrid { Columns = 4, Margin = new Thickness(0, 0, 0, 16) };
         _statGrid = stats;
         AddStatCard(stats, "Сессии", _sessions.Count.ToString(), "сохранённых диктовок");
         AddStatCard(stats, "Распознано слов", words.ToString("N0"), "во всех сессиях");
         AddStatCard(stats, "Время записи", FormatDuration(seconds), "аудио на устройстве");
         AddStatCard(stats, "Сегодня", todayWords.ToString("N0"), "слов в новых заметках", last: true);
-        content.Children.Add(stats);
+        Grid.SetRow(stats, 0); content.Children.Add(stats);
 
         var center = new Grid();
-        var hero = Card(); hero.Padding = new Thickness(24);
+        var hero = Card(); hero.Padding = new Thickness(20);
         var heroContent = new StackPanel();
         heroContent.Children.Add(new TextBlock { Text = "ГОЛОС  →  ТЕКСТ", FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = Brush("Accent") });
-        heroContent.Children.Add(new TextBlock { Text = "Дайте словам прозвучать.", FontSize = 24, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 10, 0, 6), TextWrapping = TextWrapping.Wrap });
-        heroContent.Children.Add(new TextBlock { Text = "Записывайте идеи, расшифровывайте речь локально и возвращайтесь к работе, не переключаясь между инструментами.", TextWrapping = TextWrapping.Wrap, Foreground = Brush("MutedInk"), FontSize = 13, LineHeight = 19, Margin = new Thickness(0, 0, 0, 18) });
+        heroContent.Children.Add(new TextBlock { Text = "Дайте словам прозвучать.", FontSize = 22, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 4), TextWrapping = TextWrapping.Wrap });
+        heroContent.Children.Add(new TextBlock { Text = "Записывайте идеи, расшифровывайте речь локально и возвращайтесь к работе, не переключаясь между инструментами.", TextWrapping = TextWrapping.Wrap, Foreground = Brush("MutedInk"), FontSize = 12.5, LineHeight = 18, Margin = new Thickness(0, 0, 0, 14) });
         var heroActions = new WrapPanel();
         heroActions.Children.Add(ActionButton("●  Начать диктовку", () => StartRecording(), primary: true, margin: new Thickness(0, 0, 8, 8)));
         heroActions.Children.Add(ActionButton("▣  Floating Dictation", EnsureFloatingWindow, margin: new Thickness(0, 0, 0, 8)));
         heroContent.Children.Add(heroActions);
-        var privacy = new Border { Background = Brush("SoftSurface"), CornerRadius = new CornerRadius(9), Padding = new Thickness(12, 9, 12, 9), Margin = new Thickness(0, 14, 0, 0) };
-        privacy.Child = new TextBlock { Text = "Локальная обработка  ·  Записи и тексты хранятся в папке пользователя.", Foreground = Brush("MutedInk"), FontSize = 11, TextWrapping = TextWrapping.Wrap };
+        var privacy = new Border { Background = Brush("SoftSurface"), CornerRadius = new CornerRadius(9), Padding = new Thickness(10, 8, 10, 8), Margin = new Thickness(0, 12, 0, 0) };
+        privacy.Child = new TextBlock { Text = "Локальная обработка  ·  Записи и тексты хранятся в папке пользователя.", Foreground = Brush("MutedInk"), FontSize = 10.5, TextWrapping = TextWrapping.Wrap };
         heroContent.Children.Add(privacy);
         hero.Child = heroContent;
         center.Children.Add(hero);
 
-        var right = Card(); right.Padding = new Thickness(18);
+        var right = Card(); right.Padding = new Thickness(16);
         var rightContent = new StackPanel();
-        rightContent.Children.Add(new TextBlock { Text = "Быстрый доступ", FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(2, 0, 0, 8) });
+        rightContent.Children.Add(new TextBlock { Text = "Быстрый доступ", FontSize = 14, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6) });
         AddQuickAction(rightContent, "◉   Голосовая студия", "Запись и расшифровка", () => Navigate("Голосовая студия"));
         AddQuickAction(rightContent, "▤   История", "Найти прошлые заметки", () => Navigate("История диктовок"));
         AddQuickAction(rightContent, "¶   Редактор", "Продолжить работу с текстом", () => Navigate("Текстовый редактор"));
@@ -862,22 +867,25 @@ public partial class MainWindow : Window
         _dashCenter = center;
         _dashHero = hero;
         _dashRight = right;
-        content.Children.Add(center);
+        Grid.SetRow(center, 1); content.Children.Add(center);
 
-        var recent = Card(); recent.Padding = new Thickness(20, 18, 20, 20); recent.Margin = new Thickness(0, 18, 0, 0);
+        var recent = Card(); recent.Padding = new Thickness(16, 14, 16, 14); recent.Margin = new Thickness(0, 0, 0, 0);
         var recentStack = new StackPanel();
         var recentHeader = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 4) };
         var historyButton = ActionButton("Вся история  →", () => Navigate("История диктовок"), margin: new Thickness(8, 0, 0, 0), compact: true);
         DockPanel.SetDock(historyButton, Dock.Right); recentHeader.Children.Add(historyButton);
-        recentHeader.Children.Add(new TextBlock { Text = "Недавние сессии", FontSize = 15, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        recentHeader.Children.Add(new TextBlock { Text = "Недавние сессии", FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
         recentStack.Children.Add(recentHeader);
         var recentSessions = _sessions.OrderByDescending(session => session.CreatedAt).Take(3).ToList();
         if (recentSessions.Count == 0)
             recentStack.Children.Add(EmptyState("Здесь появятся ваши голосовые заметки", "Создайте первую сессию, чтобы сохранить расшифровку и исходную аудиозапись."));
         else foreach (var session in recentSessions) recentStack.Children.Add(SessionRow(session, false));
-        recent.Child = recentStack; content.Children.Add(recent);
+        recent.Child = recentStack; Grid.SetRow(recent, 2); content.Children.Add(recent);
 
-        PageHost.Content = ScrollContent(content);
+        // Bottom spacer row so content doesn't touch window edge
+        var spacer = new Border { Height = 12 }; Grid.SetRow(spacer, 3); content.Children.Add(spacer);
+
+        PageHost.Content = content;
         LocalizeCurrentPage();
     }
 
@@ -2828,7 +2836,8 @@ public partial class MainWindow : Window
             PageHeader.Margin = new Thickness(0, 0, 0, contentWidth < 620 ? 14 : 20);
 
             // --- Vertical constraint: cap PageHost content height so nothing is cut off ---
-            if (PageHost.Content is FrameworkElement fe)
+            // Main page (Dashboard) must NOT scroll — everything fits in window.
+            if (_currentPage != "Главная" && PageHost.Content is FrameworkElement fe)
             {
                 var maxContentHeight = contentHeight - 10;
                 if (!fe.MaxHeight.Equals(maxContentHeight)) fe.MaxHeight = maxContentHeight;
