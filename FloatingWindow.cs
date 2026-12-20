@@ -47,6 +47,8 @@ internal sealed class FloatingWindow : Window
         _transcript = transcript;
         Title = "VoiceDesk Dictation";
         Width = 320;
+        MinHeight = 200;
+        MaxHeight = 600;
         SizeToContent = SizeToContent.Height;
         WindowStyle = WindowStyle.SingleBorderWindow;
         AllowsTransparency = false;

@@ -15,6 +15,9 @@ public sealed record SpeechRecognitionOutcome(string Text, IReadOnlyList<Transcr
 public sealed class SpeechRecognitionService : IDisposable
 {
     private const int SampleRate = 16000;
+    // Process audio in 30-second chunks to handle long recordings without memory issues
+    private const int ChunkSeconds = 30;
+    private const int ChunkSamples = SampleRate * ChunkSeconds;
     // Required files for sherpa-onnx transducer models (Vosk-style)
     private static readonly string[] ModelFiles = ["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"];
 
@@ -127,7 +130,7 @@ public sealed class SpeechRecognitionService : IDisposable
 
     /// <summary>
     /// Attempts to load a recognition model, falling back to older/smaller bundles if the preferred one is missing.
-    /// Uses beam_search decoding for better accuracy instead of greedy search.
+    /// Uses greedy_search decoding (beam_search not available in sherpa-onnx 2.0.4).
     /// </summary>
     private OfflineRecognizer EnsureRecognizer()
     {
@@ -167,7 +170,6 @@ public sealed class SpeechRecognitionService : IDisposable
                     config.ModelConfig.NumThreads = Math.Clamp(Environment.ProcessorCount, 2, 8);
                     config.ModelConfig.Provider = "cpu";
                     config.ModelConfig.Debug = 0;
-                    // Note: sherpa-onnx 2.0.4 supports greedy_search; beam_search is not available in this version.
                     config.DecodingMethod = "greedy_search";
                     _recognizer = new OfflineRecognizer(config);
                     LoadError = null;
@@ -188,6 +190,11 @@ public sealed class SpeechRecognitionService : IDisposable
         }
     }
 
+    /// <summary>
+    /// Transcribes a WAV file. For long recordings, audio is processed in 30-second chunks
+    /// to avoid memory issues and sherpa-onnx length limits. Each chunk produces its own segment
+    /// with accurate start/end timestamps.
+    /// </summary>
     public SpeechRecognitionOutcome Transcribe(string wavPath)
     {
         if (!File.Exists(wavPath)) throw new FileNotFoundException("The recording audio file was not found.", wavPath);
@@ -196,22 +203,45 @@ public sealed class SpeechRecognitionService : IDisposable
             return new SpeechRecognitionOutcome("", [], 1);
         var duration = samples.Length / (double)SampleRate;
         string text;
+        var segments = new List<TranscriptSegment>();
         lock (_decodeLock)
         {
             var recognizer = EnsureRecognizer();
-            using var stream = recognizer.CreateStream();
-            if (samples.Length > 0) stream.AcceptWaveform(SampleRate, samples);
-            recognizer.Decode(stream);
-            text = (stream.Result.Text ?? "").Trim();
+            // Process in chunks for long recordings
+            var totalSamples = samples.Length;
+            var chunkCount = (int)Math.Ceiling((double)totalSamples / ChunkSamples);
+            var allText = new List<string>();
+            for (var chunkIndex = 0; chunkIndex < chunkCount; chunkIndex++)
+            {
+                var offset = chunkIndex * ChunkSamples;
+                var length = Math.Min(ChunkSamples, totalSamples - offset);
+                if (length <= 0) continue;
+                using var stream = recognizer.CreateStream();
+                var chunkSamples = new float[length];
+                Array.Copy(samples, offset, chunkSamples, 0, length);
+                stream.AcceptWaveform(SampleRate, chunkSamples);
+                recognizer.Decode(stream);
+                var chunkText = (stream.Result.Text ?? "").Trim();
+                if (!string.IsNullOrWhiteSpace(chunkText))
+                {
+                    allText.Add(chunkText);
+                    var startSeconds = offset / (double)SampleRate;
+                    var endSeconds = (offset + length) / (double)SampleRate;
+                    segments.Add(new TranscriptSegment
+                    {
+                        StartSeconds = startSeconds,
+                        EndSeconds = endSeconds,
+                        Text = chunkText
+                    });
+                }
+            }
+            text = string.Join(" ", allText);
         }
 
         text = Regex.Replace(text, @"\s+", " ").Trim();
         // The English Zipformer model emits upper-case text; normalise it so sentence casing can be applied later.
         if (Language == "en") text = text.ToLowerInvariant();
         var seconds = Math.Max(1, (int)Math.Round(duration));
-        IReadOnlyList<TranscriptSegment> segments = string.IsNullOrWhiteSpace(text)
-            ? []
-            : [new TranscriptSegment { StartSeconds = 0, EndSeconds = duration, Text = text }];
         return new SpeechRecognitionOutcome(text, segments, seconds);
     }
 

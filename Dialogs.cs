@@ -101,6 +101,8 @@ internal sealed class AppDialog : Window
         ThemedWindowChrome.Attach(this, title, width, showFooter, out var body, out var footer);
         Body = body;
         Footer = footer;
+        MinHeight = 200;
+        MaxHeight = 700;
         SourceInitialized += (_, _) => Loc.Apply(this);
         KeyDown += (_, args) => { if (args.Key == Key.Escape) { args.Handled = true; Close(); } };
     }
@@ -138,6 +140,8 @@ internal sealed class PlayerWindow : Window
         else WindowStartupLocation = WindowStartupLocation.CenterScreen;
         ThemedWindowChrome.Attach(this, title, width, false, out var body, out _);
         Body = body;
+        MinHeight = 200;
+        MaxHeight = 700;
         SourceInitialized += (_, _) => Loc.Apply(this);
         KeyDown += (_, args) => { if (args.Key == Key.Escape) { args.Handled = true; Close(); } };
     }

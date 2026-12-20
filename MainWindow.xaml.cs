@@ -998,22 +998,23 @@ public partial class MainWindow : Window
             stack.Children.Add(controls);
             PageHost.Content = ScrollContent(stack);
         }
-        else
-        {
-            var layout = new Grid();
-            layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            Grid.SetRow(statusCard, 0); layout.Children.Add(statusCard);
-            var work = new Grid();
-            work.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.65, GridUnitType.Star) });
-            work.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.9, GridUnitType.Star) });
-            transcript.Margin = new Thickness(0, 0, 14, 0);
-            controls.Child = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
-            Grid.SetColumn(transcript, 0); work.Children.Add(transcript);
-            Grid.SetColumn(controls, 1); work.Children.Add(controls);
-            Grid.SetRow(work, 1); layout.Children.Add(work);
-            PageHost.Content = layout;
-        }
+            else
+            {
+                var layout = new Grid();
+                layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+                Grid.SetRow(statusCard, 0); layout.Children.Add(statusCard);
+                var work = new Grid();
+                work.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.65, GridUnitType.Star) });
+                work.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.9, GridUnitType.Star) });
+                transcript.Margin = new Thickness(0, 0, 14, 0);
+                controls.Child = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
+                Grid.SetColumn(transcript, 0); work.Children.Add(transcript);
+                Grid.SetColumn(controls, 1); work.Children.Add(controls);
+                var workScroll = new ScrollViewer { Content = work, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+                Grid.SetRow(workScroll, 1); layout.Children.Add(workScroll);
+                PageHost.Content = layout;
+            }
         UpdateStudioState();
         LocalizeCurrentPage();
     }
@@ -1201,7 +1202,7 @@ public partial class MainWindow : Window
             _editorSaveTimer.Start();
         };
         RefreshEditorMeta();
-        PageHost.Content = grid;
+        PageHost.Content = ScrollContent(grid);
         LocalizeCurrentPage();
     }
 
@@ -2795,7 +2796,8 @@ public partial class MainWindow : Window
         try
         {
             var windowWidth = LayoutWindowWidth;
-            if (windowWidth <= 0) return;
+            var windowHeight = ActualHeight > 0 ? ActualHeight : Height;
+            if (windowWidth <= 0 || windowHeight <= 0) return;
             var tier = windowWidth < 940 ? 2 : windowWidth < 1160 ? 1 : 0;
             if (tier != _sidebarTier)
             {
@@ -2811,6 +2813,7 @@ public partial class MainWindow : Window
             };
             if (PageArea.Margin != pageMargin) PageArea.Margin = pageMargin;
             var contentWidth = Math.Max(280, windowWidth - SidebarColumn.Width.Value - pageMargin.Left - pageMargin.Right);
+            var contentHeight = Math.Max(200, windowHeight - pageMargin.Top - pageMargin.Bottom);
 
             var tightHeader = contentWidth < 640;
             var pillVisibility = contentWidth < 760 ? Visibility.Collapsed : Visibility.Visible;
@@ -2823,6 +2826,13 @@ public partial class MainWindow : Window
             var titleSize = contentWidth < 620 ? 23 : 28;
             if (!PageTitle.FontSize.Equals(titleSize)) PageTitle.FontSize = titleSize;
             PageHeader.Margin = new Thickness(0, 0, 0, contentWidth < 620 ? 14 : 20);
+
+            // --- Vertical constraint: cap PageHost content height so nothing is cut off ---
+            if (PageHost.Content is FrameworkElement fe)
+            {
+                var maxContentHeight = contentHeight - 10;
+                if (!fe.MaxHeight.Equals(maxContentHeight)) fe.MaxHeight = maxContentHeight;
+            }
 
             if (_statGrid is not null)
             {
