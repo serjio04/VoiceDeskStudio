@@ -23,7 +23,7 @@
 
 ## Установка
 
-Откройте [страницу релиза 1.1](https://github.com/serjio04/VoiceDeskStudio/releases/tag/v1.1) и скачайте установщик и запустите его. Отдельный `VoiceDeskStudio.exe` требует папку `Models` рядом с программой.
+Откройте [страницу релиза 1.1](https://github.com/serjio04/VoiceDeskStudio/releases/tag/v1.1) и скачайте установщик и запустите его.
 
 Для сборки с .NET Runtime в составе отдельная установка .NET не требуется. Для записи нужен микрофон и разрешение Windows на доступ к нему.
 
