@@ -156,16 +156,6 @@ internal sealed class FloatingWindow : Window
         Grid.SetColumn(closeButton, 3);
         header.Children.Add(closeButton);
         root.Children.Add(header);
-        var topmostOption = new CheckBox
-        {
-            Content = Loc.T("Поверх других окон"),
-            IsChecked = topmost,
-            FontSize = 11,
-            Margin = new Thickness(2, 0, 0, 8)
-        };
-        topmostOption.Checked += (_, _) => { Topmost = true; savePlacement(true, Left, Top); };
-        topmostOption.Unchecked += (_, _) => { Topmost = false; savePlacement(false, Left, Top); };
-        root.Children.Add(topmostOption);
 
         _previewHost = new Border { Margin = new Thickness(0, 0, 0, 8), Visibility = Visibility.Collapsed, CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Padding = new Thickness(2) };
         _previewHost.SetResourceReference(Border.BackgroundProperty, "SoftSurface");

@@ -6,3 +6,4 @@ publish/
 *.user
 *.suo
 *.log
+release/
