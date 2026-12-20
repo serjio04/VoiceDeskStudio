@@ -6,7 +6,7 @@ param(
 $ErrorActionPreference = "Stop"
 $projectRoot = (Resolve-Path (Split-Path -Parent $PSScriptRoot)).Path
 $outputDirectory = Join-Path $projectRoot "release"
-$publishDirectory = Join-Path $projectRoot "obj\VoiceDeskPublish"
+$publishDirectory = Join-Path $projectRoot ("obj\VoiceDeskPublish-" + [guid]::NewGuid().ToString("N"))
 $compilerCandidates = @(
     "$env:LOCALAPPDATA\Programs\Inno Setup 7\ISCC.exe",
     "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
@@ -31,7 +31,20 @@ try {
     & $compiler "/DPublishDir=$publishDirectory" "/DInstallerOutputDir=$outputDirectory" (Join-Path $PSScriptRoot "VoiceDeskStudio.iss")
     if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed." }
 
-    Copy-Item -LiteralPath (Join-Path $publishDirectory "VoiceDeskStudio.exe") -Destination $outputDirectory -Force
+    $targetExe = Join-Path $outputDirectory "VoiceDeskStudio.exe"
+    $previousExe = Join-Path $projectRoot ("obj\VoiceDeskPrevious-" + [guid]::NewGuid().ToString("N") + ".exe")
+    if (Test-Path -LiteralPath $targetExe) { [IO.File]::Move($targetExe, $previousExe) }
+    try {
+        Copy-Item -LiteralPath (Join-Path $publishDirectory "VoiceDeskStudio.exe") -Destination $targetExe -Force
+    }
+    catch {
+        if (Test-Path -LiteralPath $previousExe) { [IO.File]::Move($previousExe, $targetExe) }
+        throw
+    }
+    if (Test-Path -LiteralPath $previousExe) {
+        try { [IO.File]::Delete($previousExe) }
+        catch { Write-Warning "Previous EXE is still in use: $previousExe" }
+    }
     Copy-Item -LiteralPath (Join-Path $publishDirectory "Models") -Destination $outputDirectory -Recurse -Force
     Get-ChildItem -LiteralPath $outputDirectory -Filter "*.exe"
 }

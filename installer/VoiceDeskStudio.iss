@@ -3,10 +3,10 @@
 #define AppPublisher "VoiceDesk"
 #define AppExeName "VoiceDeskStudio.exe"
 #ifndef PublishDir
-#define PublishDir "..\publish\win-x64"
+#define PublishDir "..\obj\VoiceDeskPublish"
 #endif
 #ifndef InstallerOutputDir
-#define InstallerOutputDir "..\artifacts\installer"
+#define InstallerOutputDir "..\release"
 #endif
 
 [Setup]
