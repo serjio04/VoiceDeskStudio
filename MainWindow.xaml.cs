@@ -61,6 +61,9 @@ public partial class MainWindow : Window
     private System.Windows.Forms.NotifyIcon? _trayIcon;
     private ContextMenu? _trayMenu;
     private FloatingWindow? _floatingWindow;
+    private bool _floatingTopmost = true;
+    private double? _floatingLeft;
+    private double? _floatingTop;
     private TextBox? _editor;
     private DictationSession? _editorSession;
     private readonly DispatcherTimer _editorSaveTimer = new() { Interval = TimeSpan.FromMilliseconds(650) };
@@ -129,12 +132,14 @@ public partial class MainWindow : Window
     private const int FinishHotkeyId = 0x5152;
     private const int HotkeyCheckId = 0x5153;
     private const int FinishHotkeyCheckId = 0x5154;
+    private const int FloatingHotkeyId = 0x5155;
     private const int WmHotkey = 0x0312;
     private const uint ModControl = 0x0002;
     private const uint ModShift = 0x0004;
     private const uint ModAlt = 0x0001;
     private const uint VkSpace = 0x20;
     private const uint VkEnter = 0x0D;
+    private const uint VkF9 = 0x78;
 
     [DllImport("user32.dll", SetLastError = true)] private static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint key);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool UnregisterHotKey(IntPtr hwnd, int id);
@@ -213,6 +218,8 @@ public partial class MainWindow : Window
         if (!finishHotkeyRegistered) finishHotkeyRegistered = RegisterHotKey(handle, FinishHotkeyId, ModControl | ModAlt, VkEnter);
         if (hotkeyRegistered) _hotkeyRegistrations.Add(HotkeyId);
         if (finishHotkeyRegistered) _hotkeyRegistrations.Add(FinishHotkeyId);
+        if (RegisterHotKey(handle, FloatingHotkeyId, ModControl | ModShift, VkF9))
+            _hotkeyRegistrations.Add(FloatingHotkeyId);
 
         _trayMenu = BuildTrayMenu();
         _trayIcon = new System.Windows.Forms.NotifyIcon
@@ -330,6 +337,11 @@ public partial class MainWindow : Window
             Dispatcher.Invoke(() => { if (_isRecording) StopRecording(); });
             handled = true;
         }
+        else if (message == WmHotkey && wParam.ToInt32() == FloatingHotkeyId)
+        {
+            Dispatcher.Invoke(ToggleFloatingWindow);
+            handled = true;
+        }
         return IntPtr.Zero;
     }
 
@@ -354,6 +366,9 @@ public partial class MainWindow : Window
                     _removeFillers = settings.RemoveFillers;
                     _language = string.Equals(settings.Language, "en", StringComparison.OrdinalIgnoreCase) ? "en" : "ru";
                     _speechLanguage = SpeechRecognitionService.NormalizeLanguage(settings.SpeechLanguage);
+                    _floatingTopmost = settings.FloatingTopmost;
+                    _floatingLeft = settings.FloatingLeft;
+                    _floatingTop = settings.FloatingTop;
                 }
             }
             catch (JsonException) { }
@@ -407,7 +422,7 @@ public partial class MainWindow : Window
         Directory.CreateDirectory(_dataDirectory);
         WriteJsonAtomically(Path.Combine(_dataDirectory, "sessions.json"), _sessions);
         WriteJsonAtomically(Path.Combine(_dataDirectory, "dictionary.json"), _dictionary);
-        WriteJsonAtomically(Path.Combine(_dataDirectory, "settings.json"), new StudioSettings { CloseToTray = _closeToTray, AutoInsert = _autoInsert, AutoPlayLatest = _autoPlayLatest, DarkTheme = _darkTheme, MicrophoneIndex = _selectedMicrophoneIndex, NormalizePunctuation = _normalizePunctuation, RemoveFillers = _removeFillers, SampleRate = _sampleRate, Channels = _channels, Language = _language, SpeechLanguage = _speechLanguage });
+        WriteJsonAtomically(Path.Combine(_dataDirectory, "settings.json"), new StudioSettings { CloseToTray = _closeToTray, AutoInsert = _autoInsert, AutoPlayLatest = _autoPlayLatest, DarkTheme = _darkTheme, MicrophoneIndex = _selectedMicrophoneIndex, NormalizePunctuation = _normalizePunctuation, RemoveFillers = _removeFillers, SampleRate = _sampleRate, Channels = _channels, Language = _language, SpeechLanguage = _speechLanguage, FloatingTopmost = _floatingTopmost, FloatingLeft = _floatingLeft, FloatingTop = _floatingTop });
         WriteJsonAtomically(Path.Combine(_dataDirectory, "trash.json"), _trash);
     }
 
@@ -537,6 +552,7 @@ public partial class MainWindow : Window
         {
             UnregisterHotKey(handle, HotkeyId);
             UnregisterHotKey(handle, FinishHotkeyId);
+            UnregisterHotKey(handle, FloatingHotkeyId);
         }
         _hotkeyRegistrations.Clear();
         if (_floatingWindow is not null) { try { _floatingWindow.Close(); } catch { } _floatingWindow = null; }
@@ -948,6 +964,7 @@ public partial class MainWindow : Window
         var keys = new WrapPanel { Margin = new Thickness(0, 14, 0, 0) };
         keys.Children.Add(KeyHint("Ctrl + Shift + Space", "запись / пауза"));
         keys.Children.Add(KeyHint("Ctrl + Shift + Enter", "завершить"));
+        keys.Children.Add(KeyHint("Ctrl + Shift + F9", "показать / скрыть панель"));
         heroContent.Children.Add(keys);
         heroContent.Children.Add(ActionButton("▣  Открыть плавающую панель", EnsureFloatingWindow, primary: true, margin: new Thickness(0, 16, 0, 0)));
         hero.Child = heroContent;
@@ -1703,13 +1720,20 @@ public partial class MainWindow : Window
     private void EnsureFloatingWindow()
     {
         if (_floatingWindow is null) ToggleFloatingWindow();
-        else { _floatingWindow.Activate(); _floatingWindow.Topmost = true; }
+        else _floatingWindow.Activate();
     }
 
     private void ToggleFloatingWindow()
     {
         if (_floatingWindow is not null) { _floatingWindow.Close(); _floatingWindow = null; return; }
-        _floatingWindow = new FloatingWindow(StartRecording, ToggleRecording, StopRecording, StopAndCopyFromFloating, () => ShowFromTray(), () => Loc.T(_currentTranscript));
+        _floatingWindow = new FloatingWindow(StartRecording, ToggleRecording, StopRecording, StopAndCopyFromFloating, () => ShowFromTray(), () => Loc.T(_currentTranscript),
+            _floatingTopmost, _floatingLeft, _floatingTop, (topmost, left, top) =>
+            {
+                _floatingTopmost = topmost;
+                _floatingLeft = left;
+                _floatingTop = top;
+                SaveData();
+            });
         _floatingWindow.Closed += (_, _) => _floatingWindow = null;
         _floatingWindow.SetState(_isRecording, _isPaused, _isTranscribing);
         _floatingWindow.SetTranscript(Loc.T(_currentTranscript));
@@ -2146,7 +2170,9 @@ public partial class MainWindow : Window
 
             var available = Loc.T("доступно");
             var busy = Loc.T("занято другим приложением");
-            var report = $"Ctrl + Shift + Space: {(spaceAvailable ? available : busy)}\nCtrl + Shift + Enter: {(enterAvailable ? available : busy)}\nCtrl + Alt + Enter: {(alternateAvailable ? available : busy)}";
+            var floatingAvailable = RegisterHotKey(handle, FloatingHotkeyId, ModControl | ModShift, VkF9);
+            if (floatingAvailable) UnregisterHotKey(handle, FloatingHotkeyId);
+            var report = $"Ctrl + Shift + Space: {(spaceAvailable ? available : busy)}\nCtrl + Shift + Enter: {(enterAvailable ? available : busy)}\nCtrl + Alt + Enter: {(alternateAvailable ? available : busy)}\nCtrl + Shift + F9: {(floatingAvailable ? available : busy)}";
             if (spaceAvailable && (enterAvailable || alternateAvailable)) Dialogs.Info(this, "Проверка горячих клавиш", report);
             else Dialogs.Warn(this, "Проверка горячих клавиш", report);
         }
@@ -2154,6 +2180,7 @@ public partial class MainWindow : Window
         {
             if (RegisterHotKey(handle, HotkeyId, ModControl | ModShift, VkSpace)) _hotkeyRegistrations.Add(HotkeyId);
             if (RegisterHotKey(handle, FinishHotkeyId, ModControl | ModShift, VkEnter) || RegisterHotKey(handle, FinishHotkeyId, ModControl | ModAlt, VkEnter)) _hotkeyRegistrations.Add(FinishHotkeyId);
+            if (RegisterHotKey(handle, FloatingHotkeyId, ModControl | ModShift, VkF9)) _hotkeyRegistrations.Add(FloatingHotkeyId);
         }
     }
 
@@ -2844,6 +2871,9 @@ public sealed class TranscriptSegment
 
 public sealed class StudioSettings
 {
+    public bool FloatingTopmost { get; set; } = true;
+    public double? FloatingLeft { get; set; }
+    public double? FloatingTop { get; set; }
     public bool CloseToTray { get; set; }
     public bool AutoInsert { get; set; }
     public bool DarkTheme { get; set; }

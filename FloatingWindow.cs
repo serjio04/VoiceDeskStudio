@@ -34,7 +34,8 @@ internal sealed class FloatingWindow : Window
     private bool _lastTranscribing;
     private string? _lastNotice;
 
-    public FloatingWindow(Action start, Action toggle, Action stop, Action insert, Action openMain, Func<string> transcript)
+    public FloatingWindow(Action start, Action toggle, Action stop, Action insert, Action openMain, Func<string> transcript,
+        bool topmost, double? left, double? top, Action<bool, double, double> savePlacement)
     {
         _start = start;
         _toggle = toggle;
@@ -50,10 +51,20 @@ internal sealed class FloatingWindow : Window
         Background = Brushes.Transparent;
         ResizeMode = ResizeMode.NoResize;
         ShowInTaskbar = false;
-        Topmost = true;
+        Topmost = topmost;
         FontFamily = (FontFamily)Application.Current.FindResource("UiFont");
         SetResourceReference(ForegroundProperty, "Ink");
-        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        var hasVisiblePosition = left is double x && top is double y && double.IsFinite(x) && double.IsFinite(y)
+            && x + Width > SystemParameters.VirtualScreenLeft + 60
+            && x < SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth - 60
+            && y >= SystemParameters.VirtualScreenTop
+            && y < SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight - 40;
+        WindowStartupLocation = hasVisiblePosition ? WindowStartupLocation.Manual : WindowStartupLocation.CenterScreen;
+        if (WindowStartupLocation == WindowStartupLocation.Manual)
+        {
+            Left = left!.Value;
+            Top = top!.Value;
+        }
         UseLayoutRounding = true;
         SnapsToDevicePixels = true;
 
@@ -68,7 +79,12 @@ internal sealed class FloatingWindow : Window
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.MouseLeftButtonDown += (_, args) => { if (args.ButtonState == MouseButtonState.Pressed && !IsInsideButton(args.OriginalSource)) DragMove(); };
+        header.MouseLeftButtonDown += (_, args) =>
+        {
+            if (args.ButtonState != MouseButtonState.Pressed || IsInsideButton(args.OriginalSource)) return;
+            DragMove();
+            savePlacement(Topmost, Left, Top);
+        };
 
         _status = new TextBlock
         {
@@ -113,6 +129,16 @@ internal sealed class FloatingWindow : Window
         Grid.SetColumn(closeButton, 2);
         header.Children.Add(closeButton);
         root.Children.Add(header);
+        var topmostOption = new CheckBox
+        {
+            Content = Loc.T("Поверх других окон"),
+            IsChecked = topmost,
+            FontSize = 11,
+            Margin = new Thickness(2, 0, 0, 8)
+        };
+        topmostOption.Checked += (_, _) => { Topmost = true; savePlacement(true, Left, Top); };
+        topmostOption.Unchecked += (_, _) => { Topmost = false; savePlacement(false, Left, Top); };
+        root.Children.Add(topmostOption);
 
         _previewHost = new Border { Margin = new Thickness(0, 0, 0, 8), Visibility = Visibility.Collapsed, CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Padding = new Thickness(2) };
         _previewHost.SetResourceReference(Border.BackgroundProperty, "SoftSurface");
@@ -152,7 +178,7 @@ internal sealed class FloatingWindow : Window
 
         _hint = new TextBlock
         {
-            Text = "Перетащите панель за заголовок · Ctrl + Shift + Space — запись / пауза",
+            Text = "Перетащите панель за заголовок · Ctrl + Shift + F9 — показать / скрыть",
             FontSize = 9.5,
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(2, 8, 0, 0)

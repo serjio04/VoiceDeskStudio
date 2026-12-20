@@ -4,6 +4,9 @@ internal static class LocalizationMap
 {
     public static readonly Dictionary<string, string> English = new(StringComparer.Ordinal)
     {
+        ["Поверх других окон"] = "Always on top",
+        ["показать / скрыть панель"] = "show / hide panel",
+        ["Перетащите панель за заголовок · Ctrl + Shift + F9 — показать / скрыть"] = "Drag the title bar · Ctrl + Shift + F9 — show / hide",
         ["⌁   Словарь"] = "⌁   Dictionary",
         ["▤   История"] = "▤   History",
         ["■  Завершить и сохранить"] = "■  Finish and save",
