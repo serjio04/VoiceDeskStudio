@@ -117,7 +117,7 @@ public partial class MainWindow : Window
     private readonly List<(Button Button, TextBlock Icon, TextBlock Label)> _navButtons = [];
     private readonly List<Border> _statCards = [];
     private UniformGrid? _statGrid;
-    private Grid? _dashCenter;
+    private UIElement? _dashCenter;
     private Border? _dashHero;
     private Border? _dashRight;
     private bool? _dashWide;
@@ -822,14 +822,17 @@ public partial class MainWindow : Window
         var todayWords = allSessions.Where(session => session.CreatedAt.Date == DateTime.Today).Sum(session => CountWords(session.EditedText));
         var latestSession = allSessions.OrderByDescending(session => session.CreatedAt).FirstOrDefault();
 
+        var windowWidth = LayoutWindowWidth;
+        var isNarrow = windowWidth < 940;
+
         // Use Grid with Auto rows so nothing scrolls on the main page
         var content = new Grid();
         content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        var stats = new UniformGrid { Columns = 4, Margin = new Thickness(0, 0, 0, 16) };
+        // ---- Stats row ----
+        var stats = new UniformGrid { Columns = isNarrow ? 2 : 4, Margin = new Thickness(0, 0, 0, 12) };
         _statGrid = stats;
         AddStatCard(stats, "Сессии", _sessions.Count.ToString(), "сохранённых диктовок");
         AddStatCard(stats, "Распознано слов", words.ToString("N0"), "во всех сессиях");
@@ -837,53 +840,101 @@ public partial class MainWindow : Window
         AddStatCard(stats, "Сегодня", todayWords.ToString("N0"), "слов в новых заметках", last: true);
         Grid.SetRow(stats, 0); content.Children.Add(stats);
 
-        var center = new Grid();
-        var hero = Card(); hero.Padding = new Thickness(20);
-        var heroContent = new StackPanel();
-        heroContent.Children.Add(new TextBlock { Text = "ГОЛОС  →  ТЕКСТ", FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = Brush("Accent") });
-        heroContent.Children.Add(new TextBlock { Text = "Дайте словам прозвучать.", FontSize = 22, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 4), TextWrapping = TextWrapping.Wrap });
-        heroContent.Children.Add(new TextBlock { Text = "Записывайте идеи, расшифровывайте речь локально и возвращайтесь к работе, не переключаясь между инструментами.", TextWrapping = TextWrapping.Wrap, Foreground = Brush("MutedInk"), FontSize = 12.5, LineHeight = 18, Margin = new Thickness(0, 0, 0, 14) });
-        var heroActions = new WrapPanel();
-        heroActions.Children.Add(ActionButton("●  Начать диктовку", () => StartRecording(), primary: true, margin: new Thickness(0, 0, 8, 8)));
-        heroActions.Children.Add(ActionButton("▣  Floating Dictation", EnsureFloatingWindow, margin: new Thickness(0, 0, 0, 8)));
-        heroContent.Children.Add(heroActions);
-        var privacy = new Border { Background = Brush("SoftSurface"), CornerRadius = new CornerRadius(9), Padding = new Thickness(10, 8, 10, 8), Margin = new Thickness(0, 12, 0, 0) };
-        privacy.Child = new TextBlock { Text = "Локальная обработка  ·  Записи и тексты хранятся в папке пользователя.", Foreground = Brush("MutedInk"), FontSize = 10.5, TextWrapping = TextWrapping.Wrap };
-        heroContent.Children.Add(privacy);
-        hero.Child = heroContent;
-        center.Children.Add(hero);
+        // ---- Hero + Right: side-by-side on wide, stacked on narrow ----
+        UIElement centerContent;
+        if (isNarrow)
+        {
+            var centerStack = new StackPanel();
+            var hero = Card();
+            hero.Padding = new Thickness(14, 12, 14, 12);
+            var heroContent = new StackPanel();
+            heroContent.Children.Add(new TextBlock { Text = "ГОЛОС  →  ТЕКСТ", FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = Brush("Accent") });
+            heroContent.Children.Add(new TextBlock { Text = "Дайте словам прозвучать.", FontSize = 18, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 6, 0, 3), TextWrapping = TextWrapping.Wrap });
+            heroContent.Children.Add(new TextBlock { Text = "Записывайте идеи, расшифровывайте речь локально и возвращайтесь к работе, не переключаясь между инструментами.", TextWrapping = TextWrapping.Wrap, Foreground = Brush("MutedInk"), FontSize = 11.5, LineHeight = 17, Margin = new Thickness(0, 0, 0, 12) });
+            var heroActions = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
+            heroActions.Children.Add(ActionButton("●  Начать диктовку", () => StartRecording(), primary: true, margin: new Thickness(0, 0, 6, 6)));
+            heroActions.Children.Add(ActionButton("▣  Floating Dictation", EnsureFloatingWindow, margin: new Thickness(0, 0, 0, 6)));
+            heroContent.Children.Add(heroActions);
+            var privacy = new Border { Background = Brush("SoftSurface"), CornerRadius = new CornerRadius(9), Padding = new Thickness(10, 8, 10, 8) };
+            privacy.Child = new TextBlock { Text = "Локальная обработка  ·  Записи и тексты хранятся в папке пользователя.", Foreground = Brush("MutedInk"), FontSize = 10, TextWrapping = TextWrapping.Wrap };
+            heroContent.Children.Add(privacy);
+            hero.Child = heroContent;
+            centerStack.Children.Add(hero);
 
-        var right = Card(); right.Padding = new Thickness(16);
-        var rightContent = new StackPanel();
-        rightContent.Children.Add(new TextBlock { Text = "Быстрый доступ", FontSize = 14, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6) });
-        AddQuickAction(rightContent, "◉   Голосовая студия", "Запись и расшифровка", () => Navigate("Голосовая студия"));
-        AddQuickAction(rightContent, "▤   История", "Найти прошлые заметки", () => Navigate("История диктовок"));
-        AddQuickAction(rightContent, "¶   Редактор", "Продолжить работу с текстом", () => Navigate("Текстовый редактор"));
-        AddQuickAction(rightContent, "⚙   Микрофон", "Устройства и параметры", () => Navigate("Настройки"));
-        if (latestSession is not null) AddQuickAction(rightContent, "↻   Продолжить последнюю", latestSession.Title, () => OpenSessionInEditor(latestSession));
-        AddQuickAction(rightContent, "⌁   Словарь", Loc.F("Пользовательских замен: {0}", _dictionary.Count), () => Navigate("Словарь"));
-        right.Child = rightContent;
-        center.Children.Add(right);
-        _dashCenter = center;
-        _dashHero = hero;
-        _dashRight = right;
-        Grid.SetRow(center, 1); content.Children.Add(center);
+            var right = Card();
+            right.Padding = new Thickness(14);
+            var rightContent = new StackPanel();
+            rightContent.Children.Add(new TextBlock { Text = "Быстрый доступ", FontSize = 13, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 5) });
+            AddQuickAction(rightContent, "◉   Голосовая студия", "Запись и расшифровка", () => Navigate("Голосовая студия"));
+            AddQuickAction(rightContent, "▤   История", "Найти прошлые заметки", () => Navigate("История диктовок"));
+            AddQuickAction(rightContent, "¶   Редактор", "Продолжить работу с текстом", () => Navigate("Текстовый редактор"));
+            AddQuickAction(rightContent, "⚙   Микрофон", "Устройства и параметры", () => Navigate("Настройки"));
+            if (latestSession is not null) AddQuickAction(rightContent, "↻   Продолжить последнюю", latestSession.Title, () => OpenSessionInEditor(latestSession));
+            AddQuickAction(rightContent, "⌁   Словарь", Loc.F("Пользовательских замен: {0}", _dictionary.Count), () => Navigate("Словарь"));
+            right.Child = rightContent;
+            centerStack.Children.Add(right);
 
-        var recent = Card(); recent.Padding = new Thickness(16, 14, 16, 14); recent.Margin = new Thickness(0, 0, 0, 0);
+            _dashCenter = right;
+            _dashHero = hero;
+            _dashRight = right;
+            centerContent = centerStack;
+        }
+        else
+        {
+            var center = new Grid();
+            center.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.45, GridUnitType.Star) });
+            center.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.9, GridUnitType.Star) });
+
+            var hero = Card(); hero.Padding = new Thickness(20);
+            var heroContent = new StackPanel();
+            heroContent.Children.Add(new TextBlock { Text = "ГОЛОС  →  ТЕКСТ", FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = Brush("Accent") });
+            heroContent.Children.Add(new TextBlock { Text = "Дайте словам прозвучать.", FontSize = 22, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 4), TextWrapping = TextWrapping.Wrap });
+            heroContent.Children.Add(new TextBlock { Text = "Записывайте идеи, расшифровывайте речь локально и возвращайтесь к работе, не переключаясь между инструментами.", TextWrapping = TextWrapping.Wrap, Foreground = Brush("MutedInk"), FontSize = 12.5, LineHeight = 18, Margin = new Thickness(0, 0, 0, 14) });
+            var heroActions = new WrapPanel();
+            heroActions.Children.Add(ActionButton("●  Начать диктовку", () => StartRecording(), primary: true, margin: new Thickness(0, 0, 8, 8)));
+            heroActions.Children.Add(ActionButton("▣  Floating Dictation", EnsureFloatingWindow, margin: new Thickness(0, 0, 0, 8)));
+            heroContent.Children.Add(heroActions);
+            var privacy = new Border { Background = Brush("SoftSurface"), CornerRadius = new CornerRadius(9), Padding = new Thickness(10, 8, 10, 8), Margin = new Thickness(0, 12, 0, 0) };
+            privacy.Child = new TextBlock { Text = "Локальная обработка  ·  Записи и тексты хранятся в папке пользователя.", Foreground = Brush("MutedInk"), FontSize = 10.5, TextWrapping = TextWrapping.Wrap };
+            heroContent.Children.Add(privacy);
+            hero.Child = heroContent;
+            Grid.SetColumn(hero, 0); center.Children.Add(hero);
+
+            var right = Card(); right.Padding = new Thickness(16);
+            var rightContent = new StackPanel();
+            rightContent.Children.Add(new TextBlock { Text = "Быстрый доступ", FontSize = 14, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6) });
+            AddQuickAction(rightContent, "◉   Голосовая студия", "Запись и расшифровка", () => Navigate("Голосовая студия"));
+            AddQuickAction(rightContent, "▤   История", "Найти прошлые заметки", () => Navigate("История диктовок"));
+            AddQuickAction(rightContent, "¶   Редактор", "Продолжить работу с текстом", () => Navigate("Текстовый редактор"));
+            AddQuickAction(rightContent, "⚙   Микрофон", "Устройства и параметры", () => Navigate("Настройки"));
+            if (latestSession is not null) AddQuickAction(rightContent, "↻   Продолжить последнюю", latestSession.Title, () => OpenSessionInEditor(latestSession));
+            AddQuickAction(rightContent, "⌁   Словарь", Loc.F("Пользовательских замен: {0}", _dictionary.Count), () => Navigate("Словарь"));
+            right.Child = rightContent;
+            Grid.SetColumn(right, 1); center.Children.Add(right);
+
+            _dashCenter = center;
+            _dashHero = hero;
+            _dashRight = right;
+            centerContent = center;
+        }
+        Grid.SetRow(centerContent, 1); content.Children.Add(centerContent);
+
+        // ---- Recent sessions row ----
+        var recent = Card();
+        recent.Padding = new Thickness(14, 12, 14, 12);
+        recent.Margin = new Thickness(0, 0, 0, 0);
         var recentStack = new StackPanel();
-        var recentHeader = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 4) };
-        var historyButton = ActionButton("Вся история  →", () => Navigate("История диктовок"), margin: new Thickness(8, 0, 0, 0), compact: true);
+        var recentHeader = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 3) };
+        var historyButton = ActionButton("Вся история  →", () => Navigate("История диктовок"), margin: new Thickness(6, 0, 0, 0), compact: true);
         DockPanel.SetDock(historyButton, Dock.Right); recentHeader.Children.Add(historyButton);
-        recentHeader.Children.Add(new TextBlock { Text = "Недавние сессии", FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        recentHeader.Children.Add(new TextBlock { Text = "Недавние сессии", FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
         recentStack.Children.Add(recentHeader);
-        var recentSessions = _sessions.OrderByDescending(session => session.CreatedAt).Take(3).ToList();
+        var recentSessions = _sessions.OrderByDescending(session => session.CreatedAt).Take(isNarrow ? 2 : 3).ToList();
         if (recentSessions.Count == 0)
             recentStack.Children.Add(EmptyState("Здесь появятся ваши голосовые заметки", "Создайте первую сессию, чтобы сохранить расшифровку и исходную аудиозапись."));
         else foreach (var session in recentSessions) recentStack.Children.Add(SessionRow(session, false));
-        recent.Child = recentStack; Grid.SetRow(recent, 2); content.Children.Add(recent);
-
-        // Bottom spacer row so content doesn't touch window edge
-        var spacer = new Border { Height = 12 }; Grid.SetRow(spacer, 3); content.Children.Add(spacer);
+        recent.Child = recentStack;
+        Grid.SetRow(recent, 2); content.Children.Add(recent);
 
         PageHost.Content = content;
         LocalizeCurrentPage();
@@ -2856,36 +2907,37 @@ public partial class MainWindow : Window
                 _statGrid.Margin = new Thickness(0, 0, 0, columns < 4 ? 6 : 18);
             }
 
-            if (_dashCenter is not null && _dashHero is not null && _dashRight is not null)
+            if (_dashCenter is Grid centerGrid && _dashHero is UIElement heroEl && _dashRight is UIElement rightEl)
             {
                 var wide = contentWidth >= 880;
                 if (_dashWide != wide)
                 {
                     _dashWide = wide;
-                    _dashCenter.ColumnDefinitions.Clear();
-                    _dashCenter.RowDefinitions.Clear();
+                    centerGrid.ColumnDefinitions.Clear();
+                    centerGrid.RowDefinitions.Clear();
                     if (wide)
                     {
-                        _dashCenter.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.45, GridUnitType.Star) });
-                        _dashCenter.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.9, GridUnitType.Star) });
-                        _dashCenter.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-                        Grid.SetColumn(_dashHero, 0);
-                        Grid.SetRow(_dashHero, 0);
-                        Grid.SetColumn(_dashRight, 1);
-                        Grid.SetRow(_dashRight, 0);
+                        centerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.45, GridUnitType.Star) });
+                        centerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.9, GridUnitType.Star) });
+                        centerGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                        Grid.SetColumn(heroEl, 0);
+                        Grid.SetRow(heroEl, 0);
+                        Grid.SetColumn(rightEl, 1);
+                        Grid.SetRow(rightEl, 0);
                     }
                     else
                     {
-                        _dashCenter.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                        _dashCenter.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-                        _dashCenter.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-                        Grid.SetColumn(_dashHero, 0);
-                        Grid.SetRow(_dashHero, 0);
-                        Grid.SetColumn(_dashRight, 0);
-                        Grid.SetRow(_dashRight, 1);
+                        centerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                        centerGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                        centerGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                        Grid.SetColumn(heroEl, 0);
+                        Grid.SetRow(heroEl, 0);
+                        Grid.SetColumn(rightEl, 0);
+                        Grid.SetRow(rightEl, 1);
                     }
                 }
-                _dashHero.Margin = wide ? new Thickness(0, 0, 14, 0) : new Thickness(0, 0, 0, 14);
+                if (_dashHero is Border heroBorder)
+                    heroBorder.Margin = wide ? new Thickness(0, 0, 14, 0) : new Thickness(0, 0, 0, 14);
             }
 
             if (_statsGrid is not null)
