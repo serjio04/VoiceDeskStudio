@@ -1273,15 +1273,12 @@ public partial class MainWindow : Window
             foreach (var session in _trash.ToList())
             {
                 var actions = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
-                // Checkbox for trash multi-select - styled like app toggle
+                // Checkbox for trash multi-select
                 var selectCheck = new CheckBox
                 {
                     IsChecked = _selectedSessionIds.Contains(session.Id),
                     Margin = new Thickness(0, 0, 8, 0),
                     VerticalAlignment = VerticalAlignment.Center,
-                    Width = 44,
-                    Height = 24,
-                    Style = (Style)Application.Current.FindResource("SwitchToggle"),
                 };
                 selectCheck.SetResourceReference(Control.ForegroundProperty, "MutedInk");
                 selectCheck.Click += (_, _) =>
@@ -2794,15 +2791,12 @@ public partial class MainWindow : Window
         var body = SessionSummary(session);
         if (includeActions)
         {
-            // Checkbox for multi-select - styled like app toggle
+            // Checkbox for multi-select
             var selectCheck = new CheckBox
             {
                 IsChecked = _selectedSessionIds.Contains(session.Id),
                 Margin = new Thickness(0, 0, 8, 0),
                 VerticalAlignment = VerticalAlignment.Center,
-                Width = 44,
-                Height = 24,
-                Style = (Style)Application.Current.FindResource("SwitchToggle"),
             };
             selectCheck.SetResourceReference(Control.ForegroundProperty, "MutedInk");
             selectCheck.Click += (_, _) =>
