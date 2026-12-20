@@ -5,6 +5,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
+using System.Windows.Media.Imaging;
 using Button = System.Windows.Controls.Button;
 using TextBox = System.Windows.Controls.TextBox;
 using Color = System.Windows.Media.Color;
@@ -49,8 +50,9 @@ internal sealed class FloatingWindow : Window
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
         Background = Brushes.Transparent;
-        ResizeMode = ResizeMode.NoResize;
-        ShowInTaskbar = false;
+        ResizeMode = ResizeMode.CanMinimize;
+        ShowInTaskbar = true;
+        Icon = BitmapFrame.Create(new Uri("pack://application:,,,/Assets/voicedesk.ico"));
         Topmost = topmost;
         FontFamily = (FontFamily)Application.Current.FindResource("UiFont");
         SetResourceReference(ForegroundProperty, "Ink");
@@ -77,6 +79,7 @@ internal sealed class FloatingWindow : Window
 
         var header = new Grid { Background = Brushes.Transparent, Margin = new Thickness(0, 0, 0, 8) };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.MouseLeftButtonDown += (_, args) =>
@@ -112,6 +115,22 @@ internal sealed class FloatingWindow : Window
         Grid.SetColumn(openButton, 1);
         header.Children.Add(openButton);
 
+        var minimizeButton = new Button
+        {
+            Content = "−",
+            Style = (Style)Application.Current.FindResource("CompactButton"),
+            Width = 26,
+            Height = 26,
+            FontSize = 15,
+            Padding = new Thickness(0),
+            Margin = new Thickness(3, 0, 0, 0),
+            ToolTip = "Свернуть панель"
+        };
+        AutomationProperties.SetName(minimizeButton, "Свернуть панель");
+        minimizeButton.Click += (_, _) => WindowState = WindowState.Minimized;
+        Grid.SetColumn(minimizeButton, 2);
+        header.Children.Add(minimizeButton);
+
         var closeButton = new Button
         {
             Content = "\uE8BB",
@@ -126,7 +145,7 @@ internal sealed class FloatingWindow : Window
         };
         AutomationProperties.SetName(closeButton, "Закрыть панель");
         closeButton.Click += (_, _) => Close();
-        Grid.SetColumn(closeButton, 2);
+        Grid.SetColumn(closeButton, 3);
         header.Children.Add(closeButton);
         root.Children.Add(header);
         var topmostOption = new CheckBox

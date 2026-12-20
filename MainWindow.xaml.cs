@@ -1720,12 +1720,25 @@ public partial class MainWindow : Window
     private void EnsureFloatingWindow()
     {
         if (_floatingWindow is null) ToggleFloatingWindow();
-        else _floatingWindow.Activate();
+        else
+        {
+            if (_floatingWindow.WindowState == WindowState.Minimized) _floatingWindow.WindowState = WindowState.Normal;
+            _floatingWindow.Activate();
+        }
     }
 
     private void ToggleFloatingWindow()
     {
-        if (_floatingWindow is not null) { _floatingWindow.Close(); _floatingWindow = null; return; }
+        if (_floatingWindow is not null)
+        {
+            if (_floatingWindow.WindowState == WindowState.Minimized)
+            {
+                _floatingWindow.WindowState = WindowState.Normal;
+                _floatingWindow.Activate();
+            }
+            else _floatingWindow.Close();
+            return;
+        }
         _floatingWindow = new FloatingWindow(StartRecording, ToggleRecording, StopRecording, StopAndCopyFromFloating, () => ShowFromTray(), () => Loc.T(_currentTranscript),
             _floatingTopmost, _floatingLeft, _floatingTop, (topmost, left, top) =>
             {
