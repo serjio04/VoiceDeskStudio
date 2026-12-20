@@ -6,6 +6,7 @@ using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Linq;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -1054,13 +1055,13 @@ public partial class MainWindow : Window
         var bar = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 10) };
 
         var searchField = SearchField("Поиск по названию или тексту…", out var search);
-        searchField.MinWidth = 220; searchField.Margin = new Thickness(0, 0, 8, 8); searchField.VerticalAlignment = VerticalAlignment.Center;
+        searchField.MinWidth = 200; searchField.Margin = new Thickness(0, 0, 8, 8); searchField.VerticalAlignment = VerticalAlignment.Center;
         searchField.HorizontalAlignment = HorizontalAlignment.Stretch;
         search.TextChanged += (_, _) => RefreshHistory(stack, search.Text);
         DockPanel.SetDock(searchField, Dock.Right);
 
         var sort = new System.Windows.Controls.ComboBox { Height = 40, Margin = new Thickness(0, 0, 8, 8), ItemsSource = new[] { Loc.T("Сначала новые"), Loc.T("Сначала старые"), Loc.T("По названию"), Loc.T("По числу слов") }, SelectedIndex = 0, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left };
-        sort.MinWidth = 160;
+        sort.MinWidth = 140;
         sort.HorizontalContentAlignment = HorizontalAlignment.Left;
         sort.SelectionChanged += (_, _) => RefreshHistory(stack, search.Text, sort.SelectedIndex);
         bar.Children.Add(sort);
@@ -1389,7 +1390,7 @@ public partial class MainWindow : Window
             TextWrapping = TextWrapping.Wrap
         });
 
-        var uiLanguagePicker = new System.Windows.Controls.ComboBox { Width = 150, ItemsSource = new[] { Loc.T("Русский"), "English" }, SelectedIndex = _language == "en" ? 1 : 0, VerticalAlignment = VerticalAlignment.Center };
+        var uiLanguagePicker = new System.Windows.Controls.ComboBox { MinWidth = 140, ItemsSource = new[] { Loc.T("Русский"), "English" }, SelectedIndex = _language == "en" ? 1 : 0, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Stretch };
         AutomationProperties.SetName(uiLanguagePicker, Loc.T("Язык интерфейса"));
         uiLanguagePicker.SelectionChanged += (_, _) =>
         {
@@ -1397,7 +1398,7 @@ public partial class MainWindow : Window
             var target = uiLanguagePicker.SelectedIndex == 1 ? "en" : "ru";
             if (target != _language) Dispatcher.BeginInvoke(() => SwitchUiLanguage(target));
         };
-        var speechLanguagePicker = new System.Windows.Controls.ComboBox { Width = 150, ItemsSource = new[] { Loc.T("Русский"), "English" }, SelectedIndex = _speechLanguage == "en" ? 1 : 0, VerticalAlignment = VerticalAlignment.Center };
+        var speechLanguagePicker = new System.Windows.Controls.ComboBox { MinWidth = 140, ItemsSource = new[] { Loc.T("Русский"), "English" }, SelectedIndex = _speechLanguage == "en" ? 1 : 0, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Stretch };
         AutomationProperties.SetName(speechLanguagePicker, Loc.T("Язык распознавания речи"));
         speechLanguagePicker.SelectionChanged += (_, _) =>
         {
@@ -2874,6 +2875,71 @@ public partial class MainWindow : Window
                 if (_statsGrid.Columns != statsColumns) _statsGrid.Columns = statsColumns;
             }
 
+            // --- Responsive handling for ALL pages ---
+
+            // History page: adjust search field and sort widths based on available space
+            if (_currentPage == "История диктовок" && PageHost.Content is StackPanel historyStack)
+            {
+                foreach (var child in historyStack.Children)
+                {
+                    if (child is not DockPanel historyBar) continue;
+                    var targetSearchMin = contentWidth < 700 ? 160 : contentWidth < 900 ? 200 : 220;
+                    var targetSortMin = contentWidth < 700 ? 120 : contentWidth < 900 ? 140 : 160;
+                    foreach (var tb in FindVisualChildren<TextBox>(historyBar))
+                    {
+                        if (!tb.MinWidth.Equals(targetSearchMin)) tb.MinWidth = targetSearchMin;
+                    }
+                    foreach (var cb in FindVisualChildren<System.Windows.Controls.ComboBox>(historyBar))
+                    {
+                        if (!cb.MinWidth.Equals(targetSortMin)) cb.MinWidth = targetSortMin;
+                    }
+                }
+            }
+
+            // Dictionary page: ensure input stretches on narrow screens
+            if (_currentPage == "Словарь" && PageHost.Content is StackPanel dictStack)
+            {
+                foreach (var child in dictStack.Children)
+                {
+                    if (child is Border card && card.Child is StackPanel cardStack)
+                    {
+                        foreach (var cardChild in cardStack.Children)
+                        {
+                            if (cardChild is StackPanel inputRow && inputRow.Children.Count >= 2)
+                            {
+                                var input = inputRow.Children[0] as TextBox;
+                                var addBtn = inputRow.Children[1] as Button;
+                                if (input is not null)
+                                {
+                                    input.HorizontalAlignment = HorizontalAlignment.Stretch;
+                                }
+                                if (addBtn is not null)
+                                {
+                                    addBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+                                    addBtn.Margin = new Thickness(0, 8, 0, 0);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Settings page: ensure combo boxes stretch on narrow screens
+            if (_currentPage == "Настройки" && PageHost.Content is ScrollViewer settingsScroll)
+            {
+                if (settingsScroll.Content is StackPanel settingsPanel)
+                {
+                    foreach (var combo in FindVisualChildren<System.Windows.Controls.ComboBox>(settingsPanel))
+                    {
+                        if (combo.MinWidth < 120 && contentWidth < 700)
+                        {
+                            if (!combo.MinWidth.Equals(120)) combo.MinWidth = 120;
+                        }
+                    }
+                }
+                PageHost.InvalidateMeasure();
+            }
+
             // Studio switches between side-by-side and stacked compositions only when crossing the breakpoint.
             if (_currentPage == "Голосовая студия" && PageHost.Content is not null)
             {
@@ -2889,11 +2955,11 @@ public partial class MainWindow : Window
             if (_currentPage == "Текстовый редактор" && PageHost.Content is Grid editorGrid && _editor is not null)
             {
                 _editor.HorizontalAlignment = HorizontalAlignment.Stretch;
-            }
-            if (_currentPage == "Настройки" && PageHost.Content is not null)
-            {
-                // Settings cards already stretch via StackPanel; just ensure the scroll host respects the new width.
-                PageHost.InvalidateMeasure();
+                // Ensure editor host grid stretches too
+                if (editorGrid.RowDefinitions.Count > 1)
+                {
+                    editorGrid.HorizontalAlignment = HorizontalAlignment.Stretch;
+                }
             }
         }
         finally
