@@ -2,7 +2,8 @@
   <img src="Assets/voicedesk-256.png" width="104" alt="Логотип VoiceDesk Studio" />
   <h1>VoiceDesk Studio</h1>
   <p>Локальная голосовая студия для Windows</p>
-  <p><b>Версия 1.1</b> · Windows x64 · .NET 8</p>
+  <p><b>Версия 1.1 · Beta</b> · Windows x64 · .NET 8</p>
+  <p><img src="https://img.shields.io/badge/Статус-Beta-E6A23C?style=for-the-badge" alt="Бета-версия" /></p>
   <a href="https://github.com/serjio04/VoiceDeskStudio/releases/download/v1.1/VoiceDeskStudio-Setup-1.1.0-x64.exe">
     <img src="https://img.shields.io/badge/Скачать-Установщик_1.1-2563EB?style=for-the-badge&logo=windows&logoColor=white" alt="Скачать установщик 1.1" />
   </a>
@@ -16,6 +17,8 @@
   <a href="#settings">Настройки</a> ·
   <a href="#build">Сборка</a>
 </p>
+
+> **Бета-версия.** VoiceDesk Studio находится в активной разработке. Некоторые функции ещё не прошли полное тестирование или продолжают дорабатываться. Возможны ошибки и изменения поведения. Сохраняйте важные записи отдельно и сообщайте о проблемах в [Issues](https://github.com/serjio04/VoiceDeskStudio/issues).
 
 ## О программе
 
