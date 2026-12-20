@@ -1099,6 +1099,8 @@ public partial class MainWindow : Window
     private void ShowHistory()
     {
         var stack = new StackPanel();
+
+        // ---- Search bar ----
         var bar = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 10) };
 
         var searchField = SearchField("Поиск по названию или тексту…", out var search);
@@ -1125,7 +1127,7 @@ public partial class MainWindow : Window
         DockPanel.SetDock(export, Dock.Right);
         bar.Children.Add(export);
 
-        // ---- Bulk action bar ----
+        // ---- Bulk action bar (top) ----
         var bulkBar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10), Visibility = Visibility.Collapsed };
         _historySelectAllBtn = ActionButton("Выбрать всё", () =>
         {
@@ -1156,8 +1158,9 @@ public partial class MainWindow : Window
         bulkBar.Children.Add(_historySelectNoneBtn);
         bulkBar.Children.Add(_historyDeleteSelectedBtn);
         stack.Children.Add(bulkBar);
+        stack.Children.Add(bar);
 
-        stack.Children.Add(bar); RefreshHistory(stack, "", 0, bulkBar, _historySelectAllBtn, _historySelectNoneBtn, _historyDeleteSelectedBtn); PageHost.Content = ScrollContent(stack);
+        RefreshHistory(stack, "", 0, bulkBar, _historySelectAllBtn, _historySelectNoneBtn, _historyDeleteSelectedBtn); PageHost.Content = ScrollContent(stack);
         LocalizeCurrentPage();
     }
 
@@ -1195,7 +1198,7 @@ public partial class MainWindow : Window
         }
         else
         {
-            foreach (var session in matchingSessions) stack.Children.Add(SessionRow(session, true));
+            foreach (var session in matchingSessions) stack.Children.Add(SessionRow(session, true, bulkBar, selectAll, selectNone, deleteSelected));
         }
         Loc.Apply(stack);
         UpdateBulkBar(bulkBar, selectAll, selectNone, deleteSelected);
@@ -1269,12 +1272,15 @@ public partial class MainWindow : Window
             foreach (var session in _trash.ToList())
             {
                 var actions = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
-                // Checkbox for trash multi-select
+                // Checkbox for trash multi-select - styled like app toggle
                 var selectCheck = new CheckBox
                 {
                     IsChecked = _selectedSessionIds.Contains(session.Id),
                     Margin = new Thickness(0, 0, 8, 0),
                     VerticalAlignment = VerticalAlignment.Center,
+                    Width = 44,
+                    Height = 24,
+                    Style = (Style)Application.Current.FindResource("SwitchToggle"),
                 };
                 selectCheck.SetResourceReference(Control.ForegroundProperty, "MutedInk");
                 selectCheck.Click += (_, _) =>
@@ -2782,23 +2788,27 @@ public partial class MainWindow : Window
         return stack;
     }
 
-    private UIElement SessionRow(DictationSession session, bool includeActions)
+    private UIElement SessionRow(DictationSession session, bool includeActions, StackPanel? bulkBar = null, Button? selectAll = null, Button? selectNone = null, Button? deleteSelected = null)
     {
         var body = SessionSummary(session);
         if (includeActions)
         {
-            // Checkbox for multi-select
+            // Checkbox for multi-select - styled like app toggle
             var selectCheck = new CheckBox
             {
                 IsChecked = _selectedSessionIds.Contains(session.Id),
                 Margin = new Thickness(0, 0, 8, 0),
                 VerticalAlignment = VerticalAlignment.Center,
+                Width = 44,
+                Height = 24,
+                Style = (Style)Application.Current.FindResource("SwitchToggle"),
             };
             selectCheck.SetResourceReference(Control.ForegroundProperty, "MutedInk");
             selectCheck.Click += (_, _) =>
             {
                 if (selectCheck.IsChecked == true) _selectedSessionIds.Add(session.Id);
                 else _selectedSessionIds.Remove(session.Id);
+                UpdateBulkBar(bulkBar, selectAll, selectNone, deleteSelected);
             };
             body.Children.Insert(0, selectCheck);
 
