@@ -48,11 +48,8 @@ public partial class MainWindow : Window
     private readonly HashSet<string> _selectedSessionIds = [];
     private StackPanel? _dictionaryList;
     private SpeechRecognitionService _speechRu = new("ru");
-    private SpeechRecognitionService? _speechEn;
     private SpeechRecognitionService _activeSpeech;
     private string _language = "ru";
-    private string _speechLanguage = "ru";
-    private bool _bothModelsPreloaded;
     private Task<SpeechRecognitionOutcome>? _transcriptionTask;
     private DictationSession? _transcriptionSession;
     private bool _transcriptionFromRecording;
@@ -183,9 +180,8 @@ public partial class MainWindow : Window
         LoadData();
         Loc.SetLanguage(_language);
         Loc.ApplyCulture();
-        // _speechRu is always Russian, _speechEn is always English.
-        // _activeSpeech selects which one is used for recognition.
-        _activeSpeech = _speechLanguage == "en" && _speechEn is not null ? _speechEn : _speechRu;
+        // Russian recognition only.
+        _activeSpeech = _speechRu;
         CollectNavButtons();
         _recordingTimer.Tick += (_, _) => UpdateRecordingClock();
         _splashTimer.Tick += (_, _) => { _splashTimer.Stop(); SplashScreen.Visibility = Visibility.Collapsed; };
@@ -201,15 +197,8 @@ public partial class MainWindow : Window
             _responsiveInitialized = true;
 
             ApplyResponsiveLayout();
-            // Preload both recognition models (Russian + English) so language switching is instant.
-            if (!_bothModelsPreloaded)
-            {
-                _speechEn = new SpeechRecognitionService("en");
-                _ = _speechEn.PreloadAsync();
-                _bothModelsPreloaded = true;
-                // If the user saved English as their speech language, switch active service to it.
-                if (_speechLanguage == "en") _activeSpeech = _speechEn;
-            }
+            // Preload Russian recognition model.
+            _ = _speechRu.PreloadAsync();
         };
         SplashScreen.Visibility = Visibility.Visible;
         _splashTimer.Start();
@@ -370,7 +359,6 @@ public partial class MainWindow : Window
                     _normalizePunctuation = settings.NormalizePunctuation;
                     _removeFillers = settings.RemoveFillers;
                     _language = string.Equals(settings.Language, "en", StringComparison.OrdinalIgnoreCase) ? "en" : "ru";
-                    _speechLanguage = SpeechRecognitionService.NormalizeLanguage(settings.SpeechLanguage);
                     _floatingTopmost = settings.FloatingTopmost;
                     _floatingLeft = settings.FloatingLeft;
                     _floatingTop = settings.FloatingTop;
@@ -440,7 +428,7 @@ public partial class MainWindow : Window
             DarkTheme = _darkTheme, MicrophoneIndex = _selectedMicrophoneIndex,
             NormalizePunctuation = _normalizePunctuation, RemoveFillers = _removeFillers,
             SampleRate = _sampleRate, Channels = _channels, Language = _language,
-            SpeechLanguage = _speechLanguage, FloatingTopmost = _floatingTopmost,
+            FloatingTopmost = _floatingTopmost,
             FloatingLeft = _floatingLeft, FloatingTop = _floatingTop
         });
     }
@@ -578,7 +566,6 @@ public partial class MainWindow : Window
         {
             try { _transcriptionTask?.Wait(TimeSpan.FromSeconds(3)); } catch { }
             _speechRu.Dispose();
-            _speechEn?.Dispose();
         }
         var handle = new WindowInteropHelper(this).Handle;
         if (handle != IntPtr.Zero)
@@ -995,25 +982,6 @@ public partial class MainWindow : Window
         refresh.Height = 38; refresh.ToolTip = "Обновить список устройств записи";
         Grid.SetColumn(refresh, 1); micRow.Children.Add(refresh);
         panel.Children.Add(micRow);
-
-        // Language toggle for speech recognition (RU / EN)
-        var langRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
-        langRow.Children.Add(FieldLabel("ЯЗЫК РАСПОЗНАВАНИЯ"));
-        var langButton = ActionButton(
-            _speechLanguage == "en" ? "English (EN)" : "Русский (RU)",
-            () =>
-            {
-                var target = _speechLanguage == "en" ? "ru" : "en";
-                SwitchSpeechLanguage(target);
-                ShowStudio();
-            },
-            primary: _speechLanguage == "en", margin: new Thickness(8, 0, 0, 0), stretch: true);
-        langButton.MinHeight = 38;
-        langButton.ToolTip = _speechLanguage == "en"
-            ? "Переключить на русский язык распознавания"
-            : "Переключить на английский язык распознавания";
-        langRow.Children.Add(langButton);
-        panel.Children.Add(langRow);
 
         var pair = new Grid { Margin = new Thickness(0, 0, 0, 14) };
         pair.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -1603,23 +1571,13 @@ public partial class MainWindow : Window
             var target = uiLanguagePicker.SelectedIndex == 1 ? "en" : "ru";
             if (target != _language) Dispatcher.BeginInvoke(() => SwitchUiLanguage(target));
         };
-        var speechLanguagePicker = new System.Windows.Controls.ComboBox { MinWidth = 140, ItemsSource = new[] { Loc.T("Русский"), "English" }, SelectedIndex = _speechLanguage == "en" ? 1 : 0, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Stretch };
-        AutomationProperties.SetName(speechLanguagePicker, Loc.T("Язык распознавания речи"));
-        speechLanguagePicker.SelectionChanged += (_, _) =>
-        {
-            if (speechLanguagePicker.SelectedIndex < 0) return;
-            var target = speechLanguagePicker.SelectedIndex == 1 ? "en" : "ru";
-            if (target != _speechLanguage) Dispatcher.BeginInvoke(() => SwitchSpeechLanguage(target));
-        };
-
         panel.Children.Add(SettingsGroup("ЗАПУСК И ОКНО",
             ("Запуск вместе с Windows", "Автоматически запускать VoiceDesk в трее при входе в систему для текущей учётной записи.", ActionButton(IsStartupEnabled() ? "Отключить" : "Включить", ToggleStartup, margin: new Thickness(0))),
             ("Трей и фоновая работа", "Кнопка закрытия скрывает окно в трей, кнопка сворачивания оставляет приложение на панели задач. Значок в трее остаётся доступен.", ActionButton("Меню трея", ShowTrayMenuFromSettings, margin: new Thickness(0))),
             ("Внешний вид", "Переключить светлую или тёмную тему оформления.", ActionButton("Сменить тему", ToggleTheme, margin: new Thickness(0)))));
 
         panel.Children.Add(SettingsGroup("ЯЗЫК",
-            ("Язык интерфейса", "Язык меню, страниц и диалогов приложения.", uiLanguagePicker),
-            ("Язык распознавания речи", "Язык, на котором распознаётся запись. Модель переключается автоматически.", speechLanguagePicker)));
+            ("Язык интерфейса", "Язык меню, страниц и диалогов приложения.", uiLanguagePicker)));
 
         panel.Children.Add(SettingsGroup("ПЛАВАЮЩАЯ ПАНЕЛЬ",
             ("Поверх других окон", "Показывать плавающую панель поверх остальных окон.", SwitchToggle(_floatingTopmost, () =>
@@ -1644,9 +1602,7 @@ public partial class MainWindow : Window
             ("Проверка сочетаний", "Проверяет, доступны ли глобальные клавиши или их уже использует другое приложение.", ActionButton("Проверить", CheckHotkeys, margin: new Thickness(0)))));
 
         panel.Children.Add(SettingsGroup("РАСПОЗНАВАНИЕ",
-            ("Распознавание речи", _speechLanguage == "en"
-                ? "Zipformer Small English · офлайн-модель sherpa-onnx, английский язык. Интернет и языковые пакеты Windows не требуются."
-                : "Vosk Small Russian · офлайн-модель sherpa-onnx, русский язык. Интернет и языковые пакеты Windows не требуются.", ActionButton("Проверить", CheckSpeechEngine, margin: new Thickness(0)))));
+            ("Распознавание речи", "Vosk Small Russian · офлайн-модель sherpa-onnx, русский язык. Интернет и языковые пакеты Windows не требуются.", ActionButton("Проверить", CheckSpeechEngine, margin: new Thickness(0)))));
 
         panel.Children.Add(SettingsGroup("ДАННЫЕ",
             ("Локальные данные", _dataDirectory, ActionButton("Открыть папку", OpenDataFolder, margin: new Thickness(0))),
@@ -3223,23 +3179,6 @@ public partial class MainWindow : Window
         _sidebarTier = -1;
         ApplyResponsiveLayout();
         Navigate(_currentPage);
-    }
-
-    private void SwitchSpeechLanguage(string language)
-    {
-        language = SpeechRecognitionService.NormalizeLanguage(language);
-        if (language == _speechLanguage) return;
-        if (_isRecording || _finishingRecording || _isTranscribing)
-        {
-            ShowSettings();
-            Dialogs.Info(this, "Распознавание речи", "Дождитесь завершения текущей записи или распознавания.");
-            return;
-        }
-        _speechLanguage = language;
-        SaveSettings();
-        _activeSpeech = language == "en" ? (_speechEn ??= new SpeechRecognitionService("en")) : _speechRu;
-        if (!_activeSpeech.IsLoaded) _ = _activeSpeech.PreloadAsync();
-        ShowSettings();
     }
 
     private string SpeechAppDescription() => Loc.F("Активная модель: {0} — {1}", _activeSpeech.EngineName, _activeSpeech.ModelDisplayName);
