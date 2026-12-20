@@ -208,13 +208,7 @@ public partial class MainWindow : Window
         source?.AddHook(WindowMessageHook);
         _foregroundEventHandler = ForegroundWindowChanged;
         _foregroundEventHook = SetWinEventHook(EventSystemForeground, EventSystemForeground, IntPtr.Zero, _foregroundEventHandler, 0, 0, WineventOutOfContext);
-        var hotkeyRegistered = RegisterHotKey(handle, HotkeyId, ModControl | ModShift, VkSpace);
-        var finishHotkeyRegistered = RegisterHotKey(handle, FinishHotkeyId, ModControl | ModShift, VkEnter);
-        if (!finishHotkeyRegistered) finishHotkeyRegistered = RegisterHotKey(handle, FinishHotkeyId, ModControl | ModAlt, VkEnter);
-        if (hotkeyRegistered) _hotkeyRegistrations.Add(HotkeyId);
-        if (finishHotkeyRegistered) _hotkeyRegistrations.Add(FinishHotkeyId);
-        if (RegisterHotKey(handle, FloatingHotkeyId, ModControl | ModShift, VkF9))
-            _hotkeyRegistrations.Add(FloatingHotkeyId);
+        RegisterHotKeys(handle);
 
         _trayMenu = BuildTrayMenu();
         _trayIcon = new System.Windows.Forms.NotifyIcon
@@ -234,7 +228,7 @@ public partial class MainWindow : Window
         _trayIcon.DoubleClick += (_, _) => Dispatcher.Invoke(ShowFromTray);
         RefreshMicrophoneStatus();
         UpdateWindowChromeTheme();
-        if ((!hotkeyRegistered || !finishHotkeyRegistered) && MicrophoneStatus.Text?.StartsWith("●", StringComparison.Ordinal) == true)
+        if (!IsHotkeyRegistered(HotkeyId) || !IsHotkeyRegistered(FinishHotkeyId) || !IsHotkeyRegistered(FloatingHotkeyId))
         {
             MicrophoneStatus.Text = Loc.T("⚠  Одна или несколько глобальных клавиш заняты");
             MicrophoneStatus.Foreground = Brush("Warning");
@@ -555,18 +549,56 @@ public partial class MainWindow : Window
         if (IsExternalWindow(GetForegroundWindow())) _lastExternalWindow = GetForegroundWindow();
         if (_foregroundEventHook != IntPtr.Zero) { UnhookWinEvent(_foregroundEventHook); _foregroundEventHook = IntPtr.Zero; }
         if (_trayIcon is not null) { _trayIcon.Visible = false; _trayIcon.Dispose(); _trayIcon = null; }
+        if (_isRecording || _finishingRecording)
+        {
+            try { _capture?.StopRecording(); } catch { }
+            try { _captureStopped?.Task.Wait(TimeSpan.FromSeconds(2)); } catch { }
+            _capture?.Dispose(); _capture = null;
+            _writer?.Dispose(); _writer = null;
+            _captureStopped = null;
+            _isRecording = false; _isPaused = false; _finishingRecording = false;
+        }
+        if (_transcriptionTask is not null || _isTranscribing)
+        {
+            try { _transcriptionTask?.Wait(TimeSpan.FromSeconds(3)); } catch { }
+            _speech.Dispose();
+        }
         var handle = new WindowInteropHelper(this).Handle;
         if (handle != IntPtr.Zero)
         {
-            UnregisterHotKey(handle, HotkeyId);
-            UnregisterHotKey(handle, FinishHotkeyId);
-            UnregisterHotKey(handle, FloatingHotkeyId);
+            UnregisterHotKeys(handle);
         }
         _hotkeyRegistrations.Clear();
         if (_floatingWindow is not null) { try { _floatingWindow.Close(); } catch { } _floatingWindow = null; }
         if (_audioPlayer is not null) { try { _audioPlayer.Close(); } catch { } _audioPlayer = null; }
-        if (_transcriptionTask is null || _transcriptionTask.IsCompleted) _speech.Dispose();
+        if (_transcriptionTask is not null || _isTranscribing)
+        {
+            try { _transcriptionTask?.Wait(TimeSpan.FromSeconds(3)); } catch { }
+            _speech.Dispose();
+        }
         try { SaveData(); } catch { }
+    }
+
+    private void RegisterHotKeys(IntPtr handle)
+    {
+        // Unregister any previously registered hotkeys first to avoid conflicts
+        UnregisterHotKeys(handle);
+        var hotkeyRegistered = RegisterHotKey(handle, HotkeyId, ModControl | ModShift, VkSpace);
+        var finishHotkeyRegistered = RegisterHotKey(handle, FinishHotkeyId, ModControl | ModShift, VkEnter);
+        if (!finishHotkeyRegistered) finishHotkeyRegistered = RegisterHotKey(handle, FinishHotkeyId, ModControl | ModAlt, VkEnter);
+        if (hotkeyRegistered) _hotkeyRegistrations.Add(HotkeyId);
+        if (finishHotkeyRegistered) _hotkeyRegistrations.Add(FinishHotkeyId);
+        if (RegisterHotKey(handle, FloatingHotkeyId, ModControl | ModShift, VkF9))
+            _hotkeyRegistrations.Add(FloatingHotkeyId);
+    }
+
+    private void UnregisterHotKeys(IntPtr handle)
+    {
+        foreach (var id in _hotkeyRegistrations)
+        {
+            try { UnregisterHotKey(handle, id); } catch { }
+        }
+        _hotkeyRegistrations.Clear();
     }
 
     protected override void OnClosed(EventArgs e)
@@ -1413,7 +1445,7 @@ public partial class MainWindow : Window
     private void ShowAbout()
     {
         var panel = new StackPanel();
-        panel.Children.Add(EmptyState("VoiceDesk Studio 1.1", "Рабочее пространство голосовой диктовки для Windows: локальное хранение, офлайн-распознавание и горячая клавиша Ctrl + Shift + Space."));
+        panel.Children.Add(EmptyState("VoiceDesk Studio 1.2", "Рабочее пространство голосовой диктовки для Windows: локальное хранение, улучшенное офлайн-распознавание и горячая клавиша Ctrl + Shift + Space."));
         panel.Children.Add(SettingRow("Приватность", _speechLanguage == "en"
             ? "Аудио обрабатывается локальной моделью sherpa-onnx; файлы остаются в LocalAppData и не отправляются в облако."
             : "Аудио обрабатывается локальной моделью Vosk (sherpa-onnx); файлы остаются в LocalAppData и не отправляются в облако.", "Открыть папку данных", OpenDataFolder));
@@ -1657,7 +1689,7 @@ public partial class MainWindow : Window
             if (captureStopped is { IsCompleted: false })
             {
                 // WaveInEvent raises RecordingStopped asynchronously; wait for the WAV writer to be flushed.
-                await Task.WhenAny(captureStopped, Task.Delay(TimeSpan.FromSeconds(3)));
+                await Task.WhenAny(captureStopped, Task.Delay(TimeSpan.FromSeconds(5)));
             }
         }
         catch { }
@@ -2203,8 +2235,7 @@ public partial class MainWindow : Window
     {
         var handle = new WindowInteropHelper(this).Handle;
         // Release our own shortcuts first so the check reports conflicts with other apps, not with VoiceDesk itself.
-        foreach (var id in _hotkeyRegistrations.ToList()) UnregisterHotKey(handle, id);
-        _hotkeyRegistrations.Clear();
+        UnregisterHotKeys(handle);
         var spaceAvailable = false;
         var enterAvailable = false;
         var alternateAvailable = false;
@@ -2219,17 +2250,13 @@ public partial class MainWindow : Window
 
             var available = Loc.T("доступно");
             var busy = Loc.T("занято другим приложением");
-            var floatingAvailable = RegisterHotKey(handle, FloatingHotkeyId, ModControl | ModShift, VkF9);
-            if (floatingAvailable) UnregisterHotKey(handle, FloatingHotkeyId);
-            var report = $"Ctrl + Shift + Space: {(spaceAvailable ? available : busy)}\nCtrl + Shift + Enter: {(enterAvailable ? available : busy)}\nCtrl + Alt + Enter: {(alternateAvailable ? available : busy)}\nCtrl + Shift + F9: {(floatingAvailable ? available : busy)}";
+            var report = $"Ctrl + Shift + Space: {(spaceAvailable ? available : busy)}\nCtrl + Shift + Enter: {(enterAvailable ? available : busy)}\nCtrl + Alt + Enter: {(alternateAvailable ? available : busy)}\nCtrl + Shift + F9: {(IsHotkeyRegistered(FloatingHotkeyId) ? available : busy)}";
             if (spaceAvailable && (enterAvailable || alternateAvailable)) Dialogs.Info(this, "Проверка горячих клавиш", report);
             else Dialogs.Warn(this, "Проверка горячих клавиш", report);
         }
         finally
         {
-            if (RegisterHotKey(handle, HotkeyId, ModControl | ModShift, VkSpace)) _hotkeyRegistrations.Add(HotkeyId);
-            if (RegisterHotKey(handle, FinishHotkeyId, ModControl | ModShift, VkEnter) || RegisterHotKey(handle, FinishHotkeyId, ModControl | ModAlt, VkEnter)) _hotkeyRegistrations.Add(FinishHotkeyId);
-            if (RegisterHotKey(handle, FloatingHotkeyId, ModControl | ModShift, VkF9)) _hotkeyRegistrations.Add(FloatingHotkeyId);
+            RegisterHotKeys(handle);
         }
     }
 
