@@ -25,7 +25,7 @@
   <PropertyGroup>
     <NoWarn>$(NoWarn);NU1701</NoWarn>
     <!-- Generated output folders live inside the project tree; keep them out of default item globs. -->
-    <DefaultItemExcludes>$(DefaultItemExcludes);publish\**;artifacts\**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);publish\**;artifacts\**;release\**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>

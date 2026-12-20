@@ -1347,6 +1347,15 @@ public partial class MainWindow : Window
             ("Язык интерфейса", "Язык меню, страниц и диалогов приложения.", uiLanguagePicker),
             ("Язык распознавания речи", "Язык, на котором распознаётся запись. Модель переключается автоматически.", speechLanguagePicker)));
 
+        panel.Children.Add(SettingsGroup("ПЛАВАЮЩАЯ ПАНЕЛЬ",
+            ("Поверх других окон", "Показывать плавающую панель поверх остальных окон.", SwitchToggle(_floatingTopmost, () =>
+            {
+                _floatingTopmost = !_floatingTopmost;
+                if (_floatingWindow is not null) _floatingWindow.Topmost = _floatingTopmost;
+                SaveData();
+                ShowSettings();
+            }))));
+
         panel.Children.Add(SettingsGroup("РАСШИФРОВКА",
             ("Вставка в активное окно", "Вставлять готовый текст, только если целевое приложение осталось активным.", SwitchToggle(_autoInsert, () => { _autoInsert = !_autoInsert; SaveData(); ShowSettings(); })),
             ("Чистый текст", "Убирать слова-паразиты из итоговой расшифровки.", SwitchToggle(_removeFillers, () => { _removeFillers = !_removeFillers; SaveData(); ShowSettings(); })),
