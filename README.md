@@ -4,7 +4,7 @@
   <p>Локальная голосовая студия для Windows</p>
   <p><b>Версия 1.2</b> · Windows x64 · .NET 8</p>
   <p><img src="https://img.shields.io/badge/Статус-Stable-16A3A3?style=for-the-badge" alt="Стабильная версия" /></p>
-  <a href="https://github.com/serjio04/VoiceDeskStudio/releases/download/v1.2/VoiceDeskStudio-1.2.0-win-x64.zip">
+  <a href="ttps://github.com/serjio04/VoiceDeskStudio/releases/download/v1.2/VoiceDeskStudio-Setup-1.2.0-x64.exe">
     <img src="https://img.shields.io/badge/Скачать-Windows_x64-2563EB?style=for-the-badge&logo=windows&logoColor=white" alt="Скачать VoiceDesk Studio 1.2" />
   </a>
   <p><a href="https://github.com/serjio04/VoiceDeskStudio/releases/tag/v1.2">Страница релиза</a></p>
