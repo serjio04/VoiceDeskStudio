@@ -1,5 +1,5 @@
 #define AppName "VoiceDesk Studio"
-#define AppVersion "1.2.0"
+#define AppVersion "1.3.0"
 #define AppPublisher "VoiceDesk"
 #define AppExeName "VoiceDeskStudio.exe"
 #ifndef PublishDir
@@ -29,7 +29,7 @@ WizardStyle=modern
 CloseApplications=yes
 RestartApplications=no
 Uninstallable=yes
-UninstallDisplayName=VoiceDesk Studio 1.2
+UninstallDisplayName=VoiceDesk Studio 1.3
 UsedUserAreasWarning=no
 
 [Languages]

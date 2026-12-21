@@ -6,7 +6,14 @@ using System.Text.RegularExpressions;
 
 namespace VoiceDeskStudio;
 
-public sealed record SpeechRecognitionOutcome(string Text, IReadOnlyList<TranscriptSegment> Segments, int DurationSeconds);
+public enum RecognitionStatus { Success, NoSpeech, Partial, Error, Cancelled }
+public sealed record RecognitionInterval(double StartSeconds, double EndSeconds, string Error);
+public sealed record SpeechRecognitionOutcome(string Text, IReadOnlyList<TranscriptSegment> Segments, int DurationSeconds)
+{
+    public RecognitionStatus Status { get; init; }
+    public IReadOnlyList<RecognitionInterval> Failures { get; init; } = [];
+    public string? Error { get; init; }
+}
 
 /// <summary>
 /// Fully offline speech-to-text based on bundled sherpa-onnx Zipformer transducer models
@@ -69,6 +76,7 @@ public sealed class SpeechRecognitionService : IDisposable
     public string ModelDirectory { get; private set; }
     public bool IsModelAvailable => ModelFiles.All(file => File.Exists(Path.Combine(ModelDirectory, file)));
     public string? LoadError { get; private set; }
+    public string? FallbackReason { get; private set; }
 
     public bool IsLoaded
     {
@@ -84,6 +92,7 @@ public sealed class SpeechRecognitionService : IDisposable
                 _preloadTask = null;
 
             // Only preload if not already loaded - use lazy loading
+            if (_recognizer is null && _preloadTask is { IsCompleted: true }) _preloadTask = null;
             if (_recognizer is null && _preloadTask is null)
             {
                 _preloadTask = Task.Run(() =>
@@ -157,6 +166,7 @@ public sealed class SpeechRecognitionService : IDisposable
                 if (!candidates.Contains(path)) candidates.Add(path);
             }
 
+            var preferredDirectory = ModelDirectory;
             Exception? lastException = null;
             foreach (var candidate in candidates)
             {
@@ -178,6 +188,7 @@ public sealed class SpeechRecognitionService : IDisposable
                     config.DecodingMethod = "greedy_search";
                     _recognizer = new OfflineRecognizer(config);
                     LoadError = null;
+                    FallbackReason = candidate != preferredDirectory ? (lastException?.Message ?? "Preferred model files were unavailable.") : null;
                     EngineName = Language == "en"
                         ? $"Zipformer English (sherpa-onnx, offline) [{Path.GetFileName(candidate)}]"
                         : $"Vosk Russian (sherpa-onnx, offline) [{Path.GetFileName(candidate)}]";
@@ -200,93 +211,87 @@ public sealed class SpeechRecognitionService : IDisposable
     /// to avoid memory issues and sherpa-onnx length limits. Each chunk produces its own segment
     /// with accurate start/end timestamps.
     /// </summary>
-    public SpeechRecognitionOutcome Transcribe(string wavPath)
+    public SpeechRecognitionOutcome Transcribe(string wavPath, CancellationToken cancellationToken = default,
+        IProgress<double>? progress = null)
     {
-        if (!File.Exists(wavPath)) throw new FileNotFoundException("The recording audio file was not found.", wavPath);
+        if (!File.Exists(wavPath))
+            return new("", [], 0) { Status = RecognitionStatus.Error, Error = "Audio file not found: " + wavPath };
+        var segments = new List<TranscriptSegment>();
+        var failures = new List<RecognitionInterval>();
+        var duration = 0d;
         try
         {
-            var samples = ReadMono16k(wavPath);
-            if (samples.Length == 0)
-                return new SpeechRecognitionOutcome("", [], 1);
-            var duration = samples.Length / (double)SampleRate;
-            string text;
-            var segments = new List<TranscriptSegment>();
+            using var reader = new WaveFileReader(wavPath);
+            duration = reader.TotalTime.TotalSeconds;
+            ISampleProvider provider = reader.ToSampleProvider();
+            if (provider.WaveFormat.Channels == 2)
+                provider = new StereoToMonoSampleProvider(provider) { LeftVolume = 0.5f, RightVolume = 0.5f };
+            if (provider.WaveFormat.Channels != 1)
+                throw new InvalidDataException("Only mono and stereo audio are supported.");
+            if (provider.WaveFormat.SampleRate != SampleRate)
+                provider = new WdlResamplingSampleProvider(provider, SampleRate);
+
             lock (_decodeLock)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var recognizer = EnsureRecognizer();
-                // Process in chunks for long recordings
-                var totalSamples = samples.Length;
-                var chunkCount = (int)Math.Ceiling((double)totalSamples / ChunkSamples);
-                var allText = new List<string>();
-                for (var chunkIndex = 0; chunkIndex < chunkCount; chunkIndex++)
+                var buffer = new float[ChunkSamples];
+                var offset = 0L;
+                while (true)
                 {
-                    var offset = chunkIndex * ChunkSamples;
-                    var length = Math.Min(ChunkSamples, totalSamples - offset);
-                    if (length <= 0) continue;
-                    using var stream = recognizer.CreateStream();
-                    var chunkSamples = new float[length];
-                    Array.Copy(samples, offset, chunkSamples, 0, length);
-                    stream.AcceptWaveform(SampleRate, chunkSamples);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var length = 0;
+                    while (length < buffer.Length)
+                    {
+                        var read = provider.Read(buffer, length, buffer.Length - length);
+                        if (read == 0) break;
+                        length += read;
+                    }
+                    if (length == 0) break;
+                    var start = offset / (double)SampleRate;
+                    var end = (offset + length) / (double)SampleRate;
                     try
                     {
-                        recognizer.Decode(stream);
-                        var chunkText = (stream.Result.Text ?? "").Trim();
-                        if (!string.IsNullOrWhiteSpace(chunkText))
+                        if (buffer.Take(length).Any(sample => Math.Abs(sample) > 0.00001f))
                         {
-                            allText.Add(chunkText);
-                            var startSeconds = offset / (double)SampleRate;
-                            var endSeconds = (offset + length) / (double)SampleRate;
-                            segments.Add(new TranscriptSegment
-                            {
-                                StartSeconds = startSeconds,
-                                EndSeconds = endSeconds,
-                                Text = chunkText
-                            });
+                            using var stream = recognizer.CreateStream();
+                            stream.AcceptWaveform(SampleRate, buffer.AsSpan(0, length).ToArray());
+                            recognizer.Decode(stream);
+                            var chunkText = (stream.Result.Text ?? "").Trim();
+                            if (Language == "en") chunkText = chunkText.ToLowerInvariant();
+                            if (chunkText.Length > 0)
+                                segments.Add(new TranscriptSegment { StartSeconds = start, EndSeconds = end, Text = chunkText });
                         }
                     }
-                    catch (Exception decodeException)
+                    catch (Exception exception)
                     {
-                        // One chunk failed to decode; skip it and continue with the rest.
-                        // sherpa-onnx may throw on silence, noise, or unsupported audio segments.
-                        System.Diagnostics.Debug.WriteLine($"Speech recognition chunk {chunkIndex} failed: {decodeException.Message}");
+                        failures.Add(new(start, end, exception.Message));
                     }
+                    offset += length;
+                    progress?.Report(end);
                 }
-                text = string.Join(" ", allText);
             }
-
-            text = Regex.Replace(text, @"\s+", " ").Trim();
-            // The English Zipformer model emits upper-case text; normalise it so sentence casing can be applied later.
-            if (Language == "en") text = text.ToLowerInvariant();
-            var seconds = Math.Max(1, (int)Math.Round(duration));
-            return new SpeechRecognitionOutcome(text, segments, seconds);
+            var text = Regex.Replace(string.Join(" ", segments.Select(segment => segment.Text)), @"\s+", " ").Trim();
+            var status = failures.Count > 0
+                ? (segments.Count > 0 ? RecognitionStatus.Partial : RecognitionStatus.Error)
+                : (text.Length > 0 ? RecognitionStatus.Success : RecognitionStatus.NoSpeech);
+            return new(text, segments, Math.Max(1, (int)Math.Round(duration)))
+            {
+                Status = status, Failures = failures,
+                Error = status == RecognitionStatus.Error ? string.Join("; ", failures.Select(f => f.Error)) : null
+            };
         }
-        catch (Exception ex)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            // Any failure (model load, audio read, etc.) returns empty result instead of crashing.
-            System.Diagnostics.Debug.WriteLine($"Speech recognition failed: {ex.Message}");
-            return new SpeechRecognitionOutcome("", [], 1);
+            return new(string.Join(" ", segments.Select(s => s.Text)), segments, (int)Math.Round(duration))
+                { Status = RecognitionStatus.Cancelled, Failures = failures };
+        }
+        catch (Exception exception)
+        {
+            return new("", [], (int)Math.Round(duration))
+                { Status = RecognitionStatus.Error, Error = exception.Message + " [" + ModelDirectory + "]" };
         }
     }
-
-    private static float[] ReadMono16k(string wavPath)
-    {
-        using var reader = new WaveFileReader(wavPath);
-        ISampleProvider provider = reader.ToSampleProvider();
-        if (provider.WaveFormat.Channels == 2)
-            provider = new StereoToMonoSampleProvider(provider) { LeftVolume = 0.5f, RightVolume = 0.5f };
-        if (provider.WaveFormat.SampleRate != SampleRate)
-            provider = new WdlResamplingSampleProvider(provider, SampleRate);
-
-        var samples = new List<float>(Math.Max(1024, (int)(reader.TotalTime.TotalSeconds * SampleRate)));
-        var buffer = new float[SampleRate];
-        int read;
-        while ((read = provider.Read(buffer, 0, buffer.Length)) > 0)
-        {
-            for (var index = 0; index < read; index++) samples.Add(buffer[index]);
-        }
-        return samples.ToArray();
-    }
-
     public void Dispose()
     {
         // A decode may still be using the native recognizer when the window closes.

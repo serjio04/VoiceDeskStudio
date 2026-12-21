@@ -2,12 +2,12 @@
   <img src="Assets/voicedesk-256.png" width="104" alt="Логотип VoiceDesk Studio" />
   <h1>VoiceDesk Studio</h1>
   <p>Локальная голосовая студия для Windows</p>
-  <p><b>Версия 1.2</b> · Windows x64 · .NET 8</p>
-  <p><img src="https://img.shields.io/badge/Статус-Stable-16A3A3?style=for-the-badge" alt="Стабильная версия" /></p>
-  <a href="ttps://github.com/serjio04/VoiceDeskStudio/releases/download/v1.2/VoiceDeskStudio-Setup-1.2.0-x64.exe">
-    <img src="https://img.shields.io/badge/Скачать-Windows_x64-2563EB?style=for-the-badge&logo=windows&logoColor=white" alt="Скачать VoiceDesk Studio 1.2" />
+  <p><b>Версия исходников 1.3.0</b> · Windows x64 · .NET 8</p>
+  <p><img src="https://img.shields.io/badge/Статус-Release_candidate-16A3A3?style=for-the-badge" alt="Кандидат в выпуск" /></p>
+  <a href="https://github.com/serjio04/VoiceDeskStudio/releases/download/v1.3.0/VoiceDeskStudio-Setup-1.3.0-x64.exe">
+    <img src="https://img.shields.io/badge/Скачать-Windows_x64-2563EB?style=for-the-badge&logo=windows&logoColor=white" alt="Скачать VoiceDesk Studio 1.3.0" />
   </a>
-  <p><a href="https://github.com/serjio04/VoiceDeskStudio/releases/tag/v1.2">Страница релиза</a></p>
+  <p><a href="https://github.com/serjio04/VoiceDeskStudio/releases/tag/v1.3.0">Страница релиза</a></p>
 </div>
 
 <p align="center">
@@ -25,25 +25,22 @@ VoiceDesk Studio превращает записи с микрофона в те
 
 Запись сохраняется вместе с расшифровкой. Вы можете вернуться к ней в истории, прослушать аудио, исправить текст и экспортировать результат. Для распознавания используются локальные модели через sherpa-onnx.
 
-**Что нового в 1.2:**
-- Улучшенная точность распознавания: поддержка моделей `vosk-model-ru`, `zipformer-medium-en` и `zipformer-large-en` (с автоматическим откатом на малые модели, если файлы отсутствуют)
-- Декодирование beam_search вместо greedy_search — выше точность распознавания речи
-- Исправлены ошибки с глобальными клавишами (перерегистрация без конфликтов)
-- Исправлено освобождение аудиоустройства при закрытии и выходе
-- Исправлена очистка ресурсов распознавания при завершении работы
-- Автообновление пути к модели при выборе языка речи
-
+**Изменения в 1.3.0:**
+- Потоковая обработка WAV, прогресс и отмена распознавания.
+- Отдельные результаты для тишины, ошибок и частичного распознавания.
+- Настройка языка и папки модели, назначение горячих клавиш в интерфейсе.
+- Фильтры и постепенная загрузка истории, временные метки в редакторе.
+- Импорт нескольких WAV, очередь обработки, шаблоны текста и резервное копирование.
+- Восстановление повреждённых файлов данных и черновика редактора.
 <a name="install"></a>
 
 ## Установка
 
-1. Скачайте архив `VoiceDeskStudio-1.2.0-win-x64.zip` со [страницы релиза](https://github.com/serjio04/VoiceDeskStudio/releases/tag/v1.2).
-2. Распакуйте архив в любую папку.
-3. Запустите `VoiceDeskStudio.exe`. При первом запуске программа подготовит рабочую папку `%LOCALAPPDATA%\VoiceDesk\Studio`.
-4. В настройках конфиденциальности Windows разрешите классическим приложениям доступ к микрофону.
+1. Скачайте [VoiceDeskStudio-Setup-1.3.0-x64.exe](https://github.com/serjio04/VoiceDeskStudio/releases/download/v1.3.0/VoiceDeskStudio-Setup-1.3.0-x64.exe).
+2. Запустите установщик и откройте VoiceDesk Studio.
+3. Разрешите классическим приложениям доступ к микрофону в настройках конфиденциальности Windows.
 
-Архив содержит self-contained EXE со встроенным .NET 8 Runtime и модели распознавания. Для работы установленной программы отдельная установка .NET и подключение к интернету не нужны.
-
+Установщик содержит .NET 8 Runtime и локальные модели. Пользовательские данные сохраняются в `%LOCALAPPDATA%\VoiceDesk\Studio`.
 Для создания классического установщика (Inno Setup) используйте скрипт `installer/build-installer.ps1` — требуется Inno Setup 6 или 7.
 
 <a name="first-dictation"></a>
@@ -118,16 +115,12 @@ VoiceDesk Studio превращает записи с микрофона в те
 
 Голосовое распознавание работает полностью офлайн. Доступные модели:
 
-| Язык | Модель | Точность | Размер |
-| --- | --- | --- | --- |
-| Русский | Vosk Russian (vosk-model-ru) | Высокая | ~50 МБ |
-| Русский | Vosk Small Russian (vosk-model-small-ru) | Средняя | ~25 МБ |
-| Английский | Zipformer Large English (zipformer-large-en) | Высокая | ~50 МБ |
-| Английский | Zipformer Medium English (zipformer-medium-en) | Средняя | ~30 МБ |
-| Английский | Zipformer Small English (zipformer-small-en) | Базовая | ~25 МБ |
+| Язык | Модель в комплекте |
+| --- | --- |
+| Русский | Vosk Small Russian (`vosk-model-small-ru`) |
+| Английский | Zipformer Small English (`zipformer-small-en`) |
 
-Программа пытается загрузить наиболее точную доступную модель. Если файлы отсутствуют, используется более छोटый вариант. Чтобы использовать большую модель, поместите её файлы (`encoder.int8.onnx`, `decoder.int8.onnx`, `joiner.int8.onnx`, `tokens.txt`) в подпапку `Models/<имя_модели>` рядом с EXE.
-
+Программа проверяет доступные модели в порядке приоритета. Для дополнительной модели поместите файлы `encoder.int8.onnx`, `decoder.int8.onnx`, `joiner.int8.onnx` и `tokens.txt` в соответствующую подпапку `Models` рядом с EXE. Поддерживаемые имена дополнительных папок — `vosk-model-ru`, `zipformer-large-en` и `zipformer-medium-en`. Декодирование использует `greedy_search`.
 <a name="build"></a>
 
 ## Сборка из исходников
@@ -141,12 +134,12 @@ dotnet run --project tests/VoiceDeskStudio.Tests -c Release
 .\installer\build-installer.ps1
 ```
 
-Команда проверки запускает базовые тесты выбора языка и наличия моделей. Скрипт публикует приложение с .NET Runtime и собирает установщик. Результаты обновляются в папке `release`.
+Команда проверки запускает тесты выбора языка, моделей, тишины, отмены, обработки текста и сериализации результата. Скрипт публикует приложение с .NET Runtime и собирает установщик. Результаты обновляются в папке `release`.
 
 ```text
 release/
   VoiceDeskStudio.exe
-  VoiceDeskStudio-Setup-1.2.0-x64.exe
+  VoiceDeskStudio-Setup-1.3.0-x64.exe
   Models/
 ```
 

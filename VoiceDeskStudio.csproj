@@ -10,16 +10,16 @@
     <ApplicationIcon>Assets\voicedesk.ico</ApplicationIcon>
     <AssemblyName>VoiceDeskStudio</AssemblyName>
     <RootNamespace>VoiceDeskStudio</RootNamespace>
-    <Version>1.2.0</Version>
-    <AssemblyVersion>1.2.0.0</AssemblyVersion>
-    <FileVersion>1.2.0.0</FileVersion>
+    <Version>1.3.0</Version>
+    <AssemblyVersion>1.3.0.0</AssemblyVersion>
+    <FileVersion>1.3.0.0</FileVersion>
     <Product>VoiceDesk Studio</Product>
     <Description>Smart voice workspace for Windows with improved offline speech recognition</Description>
     <Copyright>Copyright © 2026 VoiceDesk</Copyright>
     <Authors>VoiceDesk</Authors>
     <Company>VoiceDesk</Company>
 
-    <AssemblyInformationalVersion>1.2.0</AssemblyInformationalVersion>
+    <AssemblyInformationalVersion>1.3.0</AssemblyInformationalVersion>
   </PropertyGroup>
 
   <PropertyGroup>
