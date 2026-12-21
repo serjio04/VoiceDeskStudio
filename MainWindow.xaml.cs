@@ -50,6 +50,7 @@ public partial class MainWindow : Window
     private StackPanel? _dictionaryList;
     private SpeechRecognitionService _speechRu = new("ru");
     private SpeechRecognitionService _activeSpeech;
+    private StudioSettings _settings = new();
     private string _language = "ru";
     private Task<SpeechRecognitionOutcome>? _transcriptionTask;
     private DictationSession? _transcriptionSession;
@@ -356,6 +357,7 @@ public partial class MainWindow : Window
                 var settings = JsonSerializer.Deserialize<StudioSettings>(File.ReadAllText(settingsPath));
                 if (settings is not null)
                 {
+                    _settings = settings;
                     _closeToTray = settings.CloseToTray;
                     _autoInsert = settings.AutoInsert;
                     _darkTheme = settings.DarkTheme;
@@ -440,15 +442,7 @@ public partial class MainWindow : Window
     private void SaveSettings()
     {
         Directory.CreateDirectory(_dataDirectory);
-        WriteJsonAtomically(Path.Combine(_dataDirectory, "settings.json"), new StudioSettings
-        {
-            CloseToTray = _closeToTray, AutoInsert = _autoInsert, AutoPlayLatest = _autoPlayLatest,
-            DarkTheme = _darkTheme, MicrophoneIndex = _selectedMicrophoneIndex,
-            NormalizePunctuation = _normalizePunctuation, RemoveFillers = _removeFillers,
-            SampleRate = _sampleRate, Channels = _channels, Language = _language,
-            FloatingTopmost = _floatingTopmost,
-            FloatingLeft = _floatingLeft, FloatingTop = _floatingTop
-        });
+        WriteJsonAtomically(Path.Combine(_dataDirectory, "settings.json"), _settings);
     }
 
     private static void WriteJsonAtomically<T>(string path, T value)
@@ -600,12 +594,12 @@ public partial class MainWindow : Window
     {
         // Unregister any previously registered hotkeys first to avoid conflicts
         UnregisterHotKeys(handle);
-        var hotkeyRegistered = RegisterHotKey(handle, HotkeyId, ModControl | ModShift, VkSpace);
-        var finishHotkeyRegistered = RegisterHotKey(handle, FinishHotkeyId, ModControl | ModShift, VkEnter);
-        if (!finishHotkeyRegistered) finishHotkeyRegistered = RegisterHotKey(handle, FinishHotkeyId, ModControl | ModAlt, VkEnter);
+        var hotkeyRegistered = RegisterHotKey(handle, HotkeyId, (uint)_settings.HotkeyRecordModifiers, (uint)_settings.HotkeyRecordKey);
+        var finishHotkeyRegistered = RegisterHotKey(handle, FinishHotkeyId, (uint)_settings.FinishHotkeyModifiers, (uint)_settings.FinishHotkeyKey);
+        if (!finishHotkeyRegistered) finishHotkeyRegistered = RegisterHotKey(handle, FinishHotkeyId, (uint)_settings.FinishHotkeyAltModifiers, (uint)_settings.FinishHotkeyKey);
         if (hotkeyRegistered) _hotkeyRegistrations.Add(HotkeyId);
         if (finishHotkeyRegistered) _hotkeyRegistrations.Add(FinishHotkeyId);
-        if (RegisterHotKey(handle, FloatingHotkeyId, ModControl | ModShift, VkF9))
+        if (RegisterHotKey(handle, FloatingHotkeyId, (uint)_settings.FloatingHotkeyModifiers, (uint)_settings.FloatingHotkeyKey))
             _hotkeyRegistrations.Add(FloatingHotkeyId);
     }
 
@@ -1665,11 +1659,10 @@ public partial class MainWindow : Window
             ("Автовоспроизведение записи", "Начинать прослушивание после расшифровки в голосовой студии.", SwitchToggle(_autoPlayLatest, () => { _autoPlayLatest = !_autoPlayLatest; SaveSettings(); }))));
 
         panel.Children.Add(SettingsGroup("ГОРЯЧИЕ КЛАВИШИ",
-            ("Ctrl + Shift + Space", "Начинает диктовку. Во время записи ставит её на паузу, при повторном нажатии продолжает.", new Border()),
-            ("Ctrl + Shift + Enter / Ctrl + Alt + Enter", "Завершает запись, запускает распознавание и сохраняет сессию. Ctrl + Alt + Enter используется, если первое сочетание занято.", new Border()),
-            ("Ctrl + Shift + F9", "Показывает плавающую панель, скрывает её или восстанавливает после сворачивания.", new Border()),
-            ("F11 / Esc", "В основном окне F11 включает или выключает полноэкранный режим. Esc выходит из него.", new Border()),
-            ("F3", "В текстовом редакторе вставляет текст из буфера обмена на место выделения.", new Border()),
+            ("Клавиша записи/паузы", Loc.T("Горячая клавиша для начала диктовки или паузы."), (FrameworkElement)HotkeySettingRow(_settings.HotkeyRecordModifiers, _settings.HotkeyRecordKey, () => EditHotkey("Запись/пауза", () => _settings.HotkeyRecordModifiers, v => _settings.HotkeyRecordModifiers = v, () => _settings.HotkeyRecordKey, v => _settings.HotkeyRecordKey = v))),
+            ("Клавиша завершения", Loc.T("Горячая клавиша для завершения записи и сохранения. Используется вторая комбинация, если первая занята."), (FrameworkElement)HotkeySettingRow(_settings.FinishHotkeyModifiers, _settings.FinishHotkeyKey, () => EditHotkey("Завершение", () => _settings.FinishHotkeyModifiers, v => _settings.FinishHotkeyModifiers = v, () => _settings.FinishHotkeyKey, v => _settings.FinishHotkeyKey = v))),
+            ("Альтернативная клавиша завершения", Loc.T("Альтернативная горячая клавиша для завершения записи."), (FrameworkElement)HotkeySettingRow(_settings.FinishHotkeyAltModifiers, _settings.FinishHotkeyKey, () => EditHotkey("Завершение (альтернатива)", () => _settings.FinishHotkeyAltModifiers, v => _settings.FinishHotkeyAltModifiers = v, () => _settings.FinishHotkeyKey, v => _settings.FinishHotkeyKey = v))),
+            ("Клавиша плавающей панели", Loc.T("Горячая клавиша для показа/скрытия плавающей панели."), (FrameworkElement)HotkeySettingRow(_settings.FloatingHotkeyModifiers, _settings.FloatingHotkeyKey, () => EditHotkey("Плавающая панель", () => _settings.FloatingHotkeyModifiers, v => _settings.FloatingHotkeyModifiers = v, () => _settings.FloatingHotkeyKey, v => _settings.FloatingHotkeyKey = v))),
             ("Проверка сочетаний", "Проверяет, доступны ли глобальные клавиши или их уже использует другое приложение.", ActionButton("Проверить", CheckHotkeys, margin: new Thickness(0)))));
 
         panel.Children.Add(SettingsGroup("РАСПОЗНАВАНИЕ",
@@ -1694,6 +1687,55 @@ public partial class MainWindow : Window
 
     private void ShowTrayMenuFromSettings() => ShowTrayMenu();
 
+    private UIElement HotkeySettingRow(int modifiers, int key, Action editAction)
+    {
+        var keyText = HotkeyToString(modifiers, key);
+        var button = ActionButton(keyText, () => editAction(), compact: true, margin: new Thickness(0, 0, 8, 0));
+        button.MinHeight = 36;
+        button.MinWidth = 220;
+        button.HorizontalContentAlignment = HorizontalAlignment.Center;
+        return button;
+    }
+
+    private string HotkeyToString(int modifiers, int key)
+    {
+        var parts = new List<string>();
+        if ((modifiers & 0x0001) != 0) parts.Add("Ctrl");
+        if ((modifiers & 0x0002) != 0) parts.Add("Alt");
+        if ((modifiers & 0x0004) != 0) parts.Add("Shift");
+        if ((modifiers & 0x0008) != 0) parts.Add("Win");
+        parts.Add(KeyToString(key));
+        return string.Join(" + ", parts);
+    }
+
+    private string KeyToString(int key)
+    {
+        return key switch
+        {
+            0x20 => "Пробел",
+            0x0D => "Enter",
+            0x78 => "F9",
+            0x70 => "F1",
+            0x71 => "F2",
+            0x72 => "F3",
+            0x73 => "F4",
+            0x74 => "F5",
+            0x75 => "F6",
+            0x76 => "F7",
+            0x77 => "F8",
+            _ => key.ToString()
+        };
+    }
+
+    private void EditHotkey(string actionName, Func<int> getModifiers, Action<int> setModifiers, Func<int> getKey, Action<int> setKey)
+    {
+        var currentModifiers = getModifiers();
+        var currentKey = getKey();
+        Dialogs.Info(this, "Горячая клавиша", 
+            $"Текущая комбинация для «{actionName}»: {HotkeyToString(currentModifiers, currentKey)}\n" +
+            $"Для изменения отредактируйте файл settings.json в папке данных.");
+    }
+
     private void OpenDataFolder()
     {
         try { Process.Start(new ProcessStartInfo("explorer.exe", $"\"{_dataDirectory}\"") { UseShellExecute = true }); }
@@ -1703,7 +1745,7 @@ public partial class MainWindow : Window
     private void ShowAbout()
     {
         var panel = new StackPanel();
-        panel.Children.Add(EmptyState("VoiceDesk Studio 1.2", "Рабочее пространство голосовой диктовки для Windows: локальное хранение, улучшенное офлайн-распознавание и горячая клавиша Ctrl + Shift + Space."));
+        panel.Children.Add(EmptyState("VoiceDesk Studio 1.2", "Рабочее пространство голосовой диктовки для Windows: локальное хранение, улучшенное офлайн-распознавание и настраиваемые горячие клавиши."));
         panel.Children.Add(SettingRow("Приватность", "Аудио обрабатывается локальной моделью sherpa-onnx; файлы остаются в LocalAppData и не отправляются в облако.", "Открыть папку данных", OpenDataFolder));
         panel.Children.Add(SettingRow("Речевая модель", SpeechAppDescription(), "Проверить", CheckSpeechEngine));
         panel.Children.Add(SettingRow("Горячие клавиши", "Ctrl + Shift + Space — запись или пауза, Ctrl + Shift + Enter — завершить и сохранить.", "Проверить", CheckHotkeys));
@@ -2498,22 +2540,26 @@ public partial class MainWindow : Window
         var handle = new WindowInteropHelper(this).Handle;
         // Release our own shortcuts first so the check reports conflicts with other apps, not with VoiceDesk itself.
         UnregisterHotKeys(handle);
-        var spaceAvailable = false;
-        var enterAvailable = false;
-        var alternateAvailable = false;
+        var recordAvailable = false;
+        var finishAvailable = false;
+        var finishAltAvailable = false;
+        var floatingAvailable = false;
         try
         {
-            spaceAvailable = RegisterHotKey(handle, HotkeyCheckId, ModControl | ModShift, VkSpace);
-            if (spaceAvailable) UnregisterHotKey(handle, HotkeyCheckId);
-            enterAvailable = RegisterHotKey(handle, FinishHotkeyCheckId, ModControl | ModShift, VkEnter);
-            if (enterAvailable) UnregisterHotKey(handle, FinishHotkeyCheckId);
-            alternateAvailable = RegisterHotKey(handle, FinishHotkeyCheckId, ModControl | ModAlt, VkEnter);
-            if (alternateAvailable) UnregisterHotKey(handle, FinishHotkeyCheckId);
+            recordAvailable = RegisterHotKey(handle, HotkeyCheckId, (uint)_settings.HotkeyRecordModifiers, (uint)_settings.HotkeyRecordKey);
+            if (recordAvailable) UnregisterHotKey(handle, HotkeyCheckId);
+            finishAvailable = RegisterHotKey(handle, FinishHotkeyCheckId, (uint)_settings.FinishHotkeyModifiers, (uint)_settings.FinishHotkeyKey);
+            if (finishAvailable) UnregisterHotKey(handle, FinishHotkeyCheckId);
+            finishAltAvailable = RegisterHotKey(handle, FinishHotkeyCheckId, (uint)_settings.FinishHotkeyAltModifiers, (uint)_settings.FinishHotkeyKey);
+            if (finishAltAvailable) UnregisterHotKey(handle, FinishHotkeyCheckId);
 
             var available = Loc.T("доступно");
             var busy = Loc.T("занято другим приложением");
-            var report = $"Ctrl + Shift + Space: {(spaceAvailable ? available : busy)}\nCtrl + Shift + Enter: {(enterAvailable ? available : busy)}\nCtrl + Alt + Enter: {(alternateAvailable ? available : busy)}\nCtrl + Shift + F9: {(IsHotkeyRegistered(FloatingHotkeyId) ? available : busy)}";
-            if (spaceAvailable && (enterAvailable || alternateAvailable)) Dialogs.Info(this, "Проверка горячих клавиш", report);
+            var report = $"Запись ({_settings.HotkeyRecordModifiers}+{_settings.HotkeyRecordKey}): {(recordAvailable ? available : busy)}\n" +
+                         $"Завершение ({_settings.FinishHotkeyModifiers}+{_settings.FinishHotkeyKey}): {(finishAvailable ? available : busy)}\n" +
+                         $"Завершение alt ({_settings.FinishHotkeyAltModifiers}+{_settings.FinishHotkeyKey}): {(finishAltAvailable ? available : busy)}\n" +
+                         $"Плавающая панель ({_settings.FloatingHotkeyModifiers}+{_settings.FloatingHotkeyKey}): {(floatingAvailable ? available : busy)}";
+            if (recordAvailable && (finishAvailable || finishAltAvailable)) Dialogs.Info(this, "Проверка горячих клавиш", report);
             else Dialogs.Warn(this, "Проверка горячих клавиш", report);
         }
         finally
@@ -3357,4 +3403,15 @@ public sealed class StudioSettings
     public int Channels { get; set; } = 1;
     public string Language { get; set; } = "ru";
     public string SpeechLanguage { get; set; } = "ru";
+
+    // Горячие клавиши (хранятся как комбинация: модификаторы + виртуальный код клавиши)
+    public int RecordHotkeyModifiers { get; set; } = 6;   // Ctrl+Shift
+    public int RecordHotkeyKey { get; set; } = 0x20;      // VK_SPACE
+    public int HotkeyRecordModifiers { get; set; } = 6;   // Ctrl+Shift
+    public int HotkeyRecordKey { get; set; } = 0x20;      // VK_SPACE
+    public int FinishHotkeyModifiers { get; set; } = 6;   // Ctrl+Shift
+    public int FinishHotkeyKey { get; set; } = 0x0D;      // VK_ENTER
+    public int FinishHotkeyAltModifiers { get; set; } = 0x0003; // Ctrl+Alt
+    public int FloatingHotkeyModifiers { get; set; } = 6; // Ctrl+Shift
+    public int FloatingHotkeyKey { get; set; } = 0x78;    // VK_F9
 }
