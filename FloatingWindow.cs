@@ -54,9 +54,9 @@ internal sealed class FloatingWindow : Window
         MinHeight = 224;
         MaxHeight = 620;
         SizeToContent = SizeToContent.Height;
-        WindowStyle = WindowStyle.None;
-        AllowsTransparency = true;
-        Background = Brushes.Transparent;
+        WindowStyle = WindowStyle.SingleBorderWindow;
+        AllowsTransparency = false;
+        SetResourceReference(BackgroundProperty, "WindowBackground");
         ResizeMode = ResizeMode.NoResize;
         ShowInTaskbar = true;
         Icon = BitmapFrame.Create(new Uri("pack://application:,,,/Assets/voicedesk.ico"));
