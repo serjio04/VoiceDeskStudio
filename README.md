@@ -2,12 +2,12 @@
   <img src="Assets/voicedesk-256.png" width="104" alt="Логотип VoiceDesk Studio" />
   <h1>VoiceDesk Studio</h1>
   <p>Локальная голосовая студия для Windows</p>
-  <p><b>Версия исходников 1.3.0</b> · Windows x64 · .NET 8</p>
-  <p><img src="https://img.shields.io/badge/Статус-Release_candidate-16A3A3?style=for-the-badge" alt="Кандидат в выпуск" /></p>
-  <a href="https://github.com/serjio04/VoiceDeskStudio/releases/download/v1.3.0/VoiceDeskStudio-Setup-1.3.0-x64.exe">
-    <img src="https://img.shields.io/badge/Скачать-Windows_x64-2563EB?style=for-the-badge&logo=windows&logoColor=white" alt="Скачать VoiceDesk Studio 1.3.0" />
+  <p><b>Версия исходников 1.2.0</b> · Windows x64 · .NET 8</p>
+  <p><img src="https://img.shields.io/badge/Статус-Release-16A3A3?style=for-the-badge" alt="Релиз" /></p>
+  <a href="https://github.com/serjio04/VoiceDeskStudio/releases/download/v1.2.0/VoiceDeskStudio-Setup-1.2.0-x64.exe">
+    <img src="https://img.shields.io/badge/Скачать-Windows_x64-2563EB?style=for-the-badge&logo=windows&logoColor=white" alt="Скачать VoiceDesk Studio 1.2.0" />
   </a>
-  <p><a href="https://github.com/serjio04/VoiceDeskStudio/releases/tag/v1.3.0">Страница релиза</a></p>
+  <p><a href="https://github.com/serjio04/VoiceDeskStudio/releases/tag/v1.2.0">Страница релиза</a></p>
 </div>
 
 <p align="center">
@@ -25,7 +25,7 @@ VoiceDesk Studio превращает записи с микрофона в те
 
 Запись сохраняется вместе с расшифровкой. Вы можете вернуться к ней в истории, прослушать аудио, исправить текст и экспортировать результат. Для распознавания используются локальные модели через sherpa-onnx.
 
-**Изменения в 1.3.0:**
+**Изменения в 1.2.0:**
 - Потоковая обработка WAV, прогресс и отмена распознавания.
 - Отдельные результаты для тишины, ошибок и частичного распознавания.
 - Настройка языка и папки модели, назначение горячих клавиш в интерфейсе.
@@ -36,7 +36,7 @@ VoiceDesk Studio превращает записи с микрофона в те
 
 ## Установка
 
-1. Скачайте [VoiceDeskStudio-Setup-1.3.0-x64.exe](https://github.com/serjio04/VoiceDeskStudio/releases/download/v1.3.0/VoiceDeskStudio-Setup-1.3.0-x64.exe).
+1. Скачайте [VoiceDeskStudio-Setup-1.2.0-x64.exe](https://github.com/serjio04/VoiceDeskStudio/releases/download/v1.2.0/VoiceDeskStudio-Setup-1.2.0-x64.exe).
 2. Запустите установщик и откройте VoiceDesk Studio.
 3. Разрешите классическим приложениям доступ к микрофону в настройках конфиденциальности Windows.
 
@@ -139,7 +139,7 @@ dotnet run --project tests/VoiceDeskStudio.Tests -c Release
 ```text
 release/
   VoiceDeskStudio.exe
-  VoiceDeskStudio-Setup-1.3.0-x64.exe
+  VoiceDeskStudio-Setup-1.2.0-x64.exe
   Models/
 ```
 

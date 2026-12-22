@@ -40,7 +40,6 @@ public partial class App : Application
         ThemeManager.Apply(false);
         var window = new MainWindow();
         MainWindow = window;
-        window.ApplySavedTheme();
         _activationEvent = new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.AutoReset, "Local\\VoiceDeskStudio-Activate");
         _activationRegistration = ThreadPool.RegisterWaitForSingleObject(_activationEvent, (_, _) => Dispatcher.Invoke(() =>
         {

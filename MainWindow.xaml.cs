@@ -110,7 +110,6 @@ public partial class MainWindow : Window
     private bool _normalizePunctuation = true;
     private bool _removeFillers;
     private bool _isPaused;
-    private bool _darkTheme;
     private bool _closeToTray;
     private bool _autoInsert;
     private bool _copyAfterTranscription;
@@ -204,6 +203,7 @@ public partial class MainWindow : Window
         Loaded += async (_, _) =>
         {
             await LoadDataAsync();
+            ThemeManager.Apply(_settings.DarkTheme);
             if (_storageNotices.Count > 0)
                 Dialogs.Warn(this, "Локальные данные", string.Join("\n", _storageNotices));
             Loc.SetLanguage(_language);
@@ -392,7 +392,7 @@ public partial class MainWindow : Window
         if (!IsHotkeyRegistered(HotkeyId) || !IsHotkeyRegistered(FinishHotkeyId) || !IsHotkeyRegistered(FloatingHotkeyId))
         {
             MicrophoneStatus.Text = Loc.T("⚠  Одна или несколько глобальных клавиш заняты");
-            MicrophoneStatus.Foreground = Brush("Warning");
+            MicrophoneStatus.SetResourceReference(TextBlock.ForegroundProperty, "Warning");
         }
     }
 
@@ -509,7 +509,6 @@ public partial class MainWindow : Window
                     _settings = settings;
                     _closeToTray = settings.CloseToTray;
                     _autoInsert = settings.AutoInsert;
-                    _darkTheme = settings.DarkTheme;
                     _selectedMicrophoneIndex = settings.MicrophoneIndex;
                     _sampleRate = settings.SampleRate is 44100 or 48000 ? settings.SampleRate : 16000;
                     _channels = settings.Channels == 2 ? 2 : 1;
@@ -592,7 +591,6 @@ public partial class MainWindow : Window
     {
         _settings.CloseToTray = _closeToTray;
         _settings.AutoInsert = _autoInsert;
-        _settings.DarkTheme = _darkTheme;
         _settings.MicrophoneIndex = _selectedMicrophoneIndex;
         _settings.SampleRate = _sampleRate;
         _settings.Channels = _channels;
@@ -919,7 +917,7 @@ public partial class MainWindow : Window
         {
             var active = (string)button.Tag == page;
             button.Background = Brushes.Transparent;
-            button.Foreground = active ? Brush("Accent") : Brush("Ink");
+            button.SetResourceReference(Control.ForegroundProperty, active ? "Accent" : "Ink");
             button.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
         }
         UpdateNavIndicator(true);
@@ -1807,14 +1805,15 @@ public partial class MainWindow : Window
             ? _settingsScrollViewer?.VerticalOffset ?? 0
             : 0;
         var panel = new StackPanel();
-        panel.Children.Add(new TextBlock
+        var introduction = new TextBlock
         {
             Text = "Настройте VoiceDesk под свой рабочий ритм — изменения сохраняются автоматически.",
             FontSize = 13,
-            Foreground = Brush("MutedInk"),
             Margin = new Thickness(2, 0, 0, 16),
             TextWrapping = TextWrapping.Wrap
-        });
+        };
+        introduction.SetResourceReference(TextBlock.ForegroundProperty, "MutedInk");
+        panel.Children.Add(introduction);
 
         var uiLanguagePicker = new System.Windows.Controls.ComboBox { MinWidth = 140, ItemsSource = new[] { Loc.T("Русский"), "English" }, SelectedIndex = _language == "en" ? 1 : 0, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Stretch };
         AutomationProperties.SetName(uiLanguagePicker, Loc.T("Язык интерфейса"));
@@ -2089,7 +2088,7 @@ public partial class MainWindow : Window
             foreach (var word in manifest.Dictionary) if (!_dictionary.Contains(word)) _dictionary.Add(word);
             _settings = manifest.Settings;
             _language = SpeechRecognitionService.NormalizeLanguage(_settings.Language);
-            _closeToTray = _settings.CloseToTray; _autoInsert = _settings.AutoInsert; _darkTheme = _settings.DarkTheme;
+            _closeToTray = _settings.CloseToTray; _autoInsert = _settings.AutoInsert;
             _selectedMicrophoneIndex = _settings.MicrophoneIndex;
             _sampleRate = _settings.SampleRate is 44100 or 48000 ? _settings.SampleRate : 16000;
             _channels = _settings.Channels == 2 ? 2 : 1;
@@ -2553,7 +2552,7 @@ public partial class MainWindow : Window
         try
         {
             MicrophoneStatus.Text = WaveIn.DeviceCount > 0 ? GetMicrophoneName() : Loc.T("Микрофон не найден");
-            MicrophoneStatus.Foreground = WaveIn.DeviceCount > 0 ? Brush("MutedInk") : Brush("Error");
+            MicrophoneStatus.SetResourceReference(TextBlock.ForegroundProperty, WaveIn.DeviceCount > 0 ? "MutedInk" : "Error");
             if (MicrophoneIcon is not null) MicrophoneIcon.Geometry = WaveIn.DeviceCount > 0 ? Icons.Mic : Icons.MicOff;
         }
         catch
@@ -3167,18 +3166,16 @@ public partial class MainWindow : Window
 
     private void ToggleTheme()
     {
-        _darkTheme = !_darkTheme;
-        ThemeManager.Apply(_darkTheme);
-        Background = Brush("WindowBackground"); Foreground = Brush("Ink");
+        _settings.DarkTheme = !ThemeManager.IsDark;
+        ThemeManager.Apply(_settings.DarkTheme);
         UpdateWindowChromeTheme();
         SaveSettings();
-        Navigate(_currentPage);
     }
 
     private void UpdateWindowChromeTheme()
     {
         if (SystemParameters.HighContrast) return;
-        var light = !_darkTheme;
+        var light = !ThemeManager.IsDark;
         var caption = light ? Color.FromRgb(0xED, 0xED, 0xE8) : Color.FromRgb(0x0A, 0x0A, 0x0B);
         var text = light ? Color.FromRgb(0x15, 0x15, 0x17) : Color.FromRgb(0xED, 0xED, 0xEA);
         var handle = new WindowInteropHelper(this).Handle;
@@ -3205,13 +3202,6 @@ public partial class MainWindow : Window
         DwmSetWindowAttribute(window, darkModeAttribute, ref dark, sizeof(int));
         DwmSetWindowAttribute(window, captionColorAttribute, ref captionRef, sizeof(int));
         DwmSetWindowAttribute(window, textColorAttribute, ref textRef, sizeof(int));
-    }
-
-    public void ApplySavedTheme()
-    {
-        if (!_darkTheme) return;
-        _darkTheme = false;
-        ToggleTheme();
     }
 
     private void ForegroundWindowChanged(IntPtr hook, uint eventType, IntPtr window, int objectId, int childId, uint threadId, uint eventTime)
@@ -3388,7 +3378,9 @@ public partial class MainWindow : Window
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var text = new StackPanel { Margin = new Thickness(0, 0, 16, 0), VerticalAlignment = VerticalAlignment.Center };
         text.Children.Add(new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeights.SemiBold });
-        text.Children.Add(new TextBlock { Text = detail, FontSize = 11.5, LineHeight = 17, Foreground = ResBrush("MutedInk"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
+        var description = new TextBlock { Text = detail, FontSize = 11.5, LineHeight = 17, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) };
+        description.SetResourceReference(TextBlock.ForegroundProperty, "MutedInk");
+        text.Children.Add(description);
         grid.Children.Add(text);
         if (trailing is CheckBox) AutomationProperties.SetName(trailing, Loc.T(title));
         trailing.VerticalAlignment = VerticalAlignment.Center;
@@ -3410,7 +3402,9 @@ public partial class MainWindow : Window
     private StackPanel SettingsGroup(string heading, params (string Title, string Detail, FrameworkElement Trailing)[] rows)
     {
         var group = new StackPanel { Margin = new Thickness(0, 0, 0, 24) };
-        group.Children.Add(new TextBlock { Text = heading, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = ResBrush("MutedInk"), Margin = new Thickness(2, 0, 0, 8) });
+        var title = new TextBlock { Text = heading, FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(2, 0, 0, 8) };
+        title.SetResourceReference(TextBlock.ForegroundProperty, "MutedInk");
+        group.Children.Add(title);
         var card = Card();
         card.Padding = new Thickness(0);
         var inner = new StackPanel();
@@ -3420,7 +3414,7 @@ public partial class MainWindow : Window
             var cell = new Border { Padding = new Thickness(20, 16, 20, 16), Child = SettingRowContent(row.Title, row.Detail, row.Trailing) };
             if (index < rows.Length - 1)
             {
-                cell.BorderBrush = ResBrush("Border");
+                cell.SetResourceReference(Border.BorderBrushProperty, "Border");
                 cell.BorderThickness = new Thickness(0, 0, 0, 1);
             }
             inner.Children.Add(cell);
