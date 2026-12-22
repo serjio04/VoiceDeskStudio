@@ -2598,7 +2598,7 @@ public partial class MainWindow : Window
             else _floatingWindow.Close();
             return;
         }
-        _floatingWindow = new FloatingWindow(StartRecording, ToggleRecording, StopRecording, StopAndCopyFromFloating, () => ShowFromTray(), () => Loc.T(_currentTranscript),
+        _floatingWindow = new FloatingWindow(ToggleRecording, StopRecording, StopAndCopyFromFloating, ShowFromTray, Loc.T(_currentTranscript),
             _floatingTopmost, _floatingLeft, _floatingTop, (topmost, left, top) =>
             {
                 _floatingTopmost = topmost;
@@ -2608,7 +2608,6 @@ public partial class MainWindow : Window
             });
         _floatingWindow.Closed += (_, _) => _floatingWindow = null;
         _floatingWindow.SetState(_isRecording, _isPaused, _isTranscribing);
-        _floatingWindow.SetTranscript(Loc.T(_currentTranscript));
         _floatingWindow.Show();
     }
 
