@@ -2111,7 +2111,7 @@ public partial class MainWindow : Window
     private void ShowAbout()
     {
         var panel = new StackPanel();
-        panel.Children.Add(EmptyState("VoiceDesk Studio 1.3", "Рабочее пространство голосовой диктовки для Windows: локальное хранение, офлайн-распознавание и горячая клавиша Ctrl + Shift + Space."));
+        panel.Children.Add(EmptyState("VoiceDesk Studio 1.2", "Рабочее пространство голосовой диктовки для Windows: локальное хранение, офлайн-распознавание и горячая клавиша Ctrl + Shift + Space."));
         panel.Children.Add(SettingRow("Приватность", "Аудио обрабатывается локальной моделью sherpa-onnx; файлы остаются в LocalAppData и не отправляются в облако.", "Открыть папку данных", OpenDataFolder));
         panel.Children.Add(SettingRow("Речевая модель", SpeechAppDescription(), "Проверить", CheckSpeechEngine));
         panel.Children.Add(SettingRow("Горячие клавиши", "Ctrl + Shift + Space — запись или пауза, Ctrl + Shift + Enter — завершить и сохранить.", "Проверить", CheckHotkeys));
