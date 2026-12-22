@@ -37,6 +37,7 @@ public partial class App : Application
             return;
         }
         _isPrimaryInstance = true;
+        ThemeManager.Apply(false);
         var window = new MainWindow();
         MainWindow = window;
         window.ApplySavedTheme();

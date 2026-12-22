@@ -85,12 +85,15 @@ public partial class MainWindow : Window
     private Button? _historySelectNoneBtn;
     private Button? _historyDeleteSelectedBtn;
     private TextBlock? _recordingState;
+    private Icon? _recordingStateIcon;
     private TextBlock? _recordingClock;
     private TextBlock? _levelLabel;
     private ProgressBar? _levelBar;
     private ProgressBar? _recordingWaveform;
     private Button? _recordButton;
     private Button? _stopButton;
+    private Icon? _recordButtonIcon;
+    private TextBlock? _recordButtonLabel;
     private WindowState _restoreWindowState = WindowState.Normal;
     private string _currentTranscript = "";
     private string? _activeAudioPath;
@@ -129,12 +132,13 @@ public partial class MainWindow : Window
     private bool _isFullScreen;
     private WindowState _stateBeforeFullScreen;
 
-    private readonly List<(Button Button, TextBlock Icon, TextBlock Label)> _navButtons = [];
+    private readonly List<(Button Button, Icon Icon, TextBlock Label)> _navButtons = [];
     private readonly List<Border> _statCards = [];
     private UniformGrid? _statGrid;
     private UIElement? _dashCenter;
     private Border? _dashHero;
     private Border? _dashRight;
+    private Border? _dashRecent;
     private bool? _dashWide;
     private UniformGrid? _statsGrid;
     private int _sidebarTier = -1;
@@ -183,10 +187,11 @@ public partial class MainWindow : Window
     {
         _activeSpeech = _speechRu;
         InitializeComponent();
+        UpdateMaximizeGlyph();
         AllowDrop = true;
         PreviewDragOver += (_, e) => { if (e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop)) { e.Effects = DragDropEffects.Copy; e.Handled = true; } };
         Drop += (_, e) => { if (e.Data.GetData(System.Windows.DataFormats.FileDrop) is string[] files) { e.Handled = true; ImportAudioFiles(files); } };
-        _copyNoticeTimer.Tick += (_, _) => { _copyNoticeTimer.Stop(); CopyNotice.Visibility = Visibility.Collapsed; };
+        _copyNoticeTimer.Tick += (_, _) => { _copyNoticeTimer.Stop(); HideCopyNotice(); };
         CommandManager.AddPreviewExecutedHandler(this, (_, args) =>
         {
             if (args.Command == ApplicationCommands.Copy)
@@ -219,13 +224,104 @@ public partial class MainWindow : Window
         };
 
         _recordingTimer.Tick += (_, _) => UpdateRecordingClock();
-        _splashTimer.Tick += (_, _) => { _splashTimer.Stop(); SplashScreen.Visibility = Visibility.Collapsed; };
+        _splashTimer.Tick += (_, _) => { _splashTimer.Stop(); HideSplash(); };
         _editorSaveTimer.Tick += (_, _) => SaveEditorDraft();
 
         // Create the tray icon and hotkeys as soon as the native window exists
         SourceInitialized += (_, _) => InitializeWindowsIntegration();
 
         SplashScreen.Visibility = Visibility.Visible;
+        if (SystemParameters.ClientAreaAnimation)
+        {
+            Motion.FadeSlideIn(SplashCard, 8, 240);
+        }
+    }
+
+    private void HideSplash()
+    {
+        if (!SystemParameters.ClientAreaAnimation)
+        {
+            SplashScreen.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(200)) { EasingFunction = Motion.EaseOut };
+        fade.Completed += (_, _) => SplashScreen.Visibility = Visibility.Collapsed;
+        SplashScreen.BeginAnimation(OpacityProperty, fade);
+    }
+
+    private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ClickCount == 2)
+        {
+            ToggleMaximize();
+            return;
+        }
+        if (e.ButtonState != MouseButtonState.Pressed) return;
+        try { DragMove(); } catch (InvalidOperationException) { }
+    }
+
+    private void Minimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+    private void Maximize_Click(object sender, RoutedEventArgs e) => ToggleMaximize();
+
+    private void Close_Click(object sender, RoutedEventArgs e) => Close();
+
+    private void ToggleMaximize()
+    {
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+    }
+
+    private void UpdateMaximizeGlyph()
+    {
+        if (MaximizeGlyph is null) return;
+        var maximized = WindowState == WindowState.Maximized;
+        MaximizeGlyph.Geometry = maximized ? Icons.Copy : Icons.Square;
+        var tip = maximized ? "Восстановить" : "Развернуть";
+        MaximizeButton.ToolTip = tip;
+        AutomationProperties.SetName(MaximizeButton, tip);
+    }
+
+    private void UpdateNavIndicator(bool animate)
+    {
+        if (NavIndicator is null || NavStack is null) return;
+        var active = _navButtons.FirstOrDefault(entry => (string?)entry.Button.Tag == _currentPage);
+        if (active.Button is null)
+        {
+            NavIndicator.Opacity = 0;
+            return;
+        }
+        NavStack.UpdateLayout();
+        var y = active.Button.TranslatePoint(new Point(0, 0), NavStack).Y;
+        NavIndicator.Height = active.Button.ActualHeight;
+        NavIndicator.Opacity = 1;
+        var shift = NavIndicatorShift;
+        if (!animate || !SystemParameters.ClientAreaAnimation)
+        {
+            shift.BeginAnimation(TranslateTransform.YProperty, null);
+            shift.Y = y;
+            return;
+        }
+        var animation = new DoubleAnimation(y, TimeSpan.FromMilliseconds(220))
+        {
+            EasingFunction = Motion.EaseOut
+        };
+        shift.BeginAnimation(TranslateTransform.YProperty, animation, HandoffBehavior.SnapshotAndReplace);
+    }
+
+    private void AnimatePageTransition()
+    {
+        if (!SystemParameters.ClientAreaAnimation)
+        {
+            PageHost.Opacity = 1;
+            PageHost.RenderTransform = Transform.Identity;
+            return;
+        }
+        var shift = new TranslateTransform(0, 8);
+        PageHost.RenderTransform = shift;
+        PageHost.Opacity = 0;
+        var duration = TimeSpan.FromMilliseconds(220);
+        PageHost.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, duration) { EasingFunction = Motion.EaseOut });
+        shift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(8, 0, duration) { EasingFunction = Motion.EaseOut });
     }
 
     private async Task LoadDataAsync()
@@ -323,11 +419,11 @@ public partial class MainWindow : Window
     private ContextMenu BuildTrayMenu()
     {
         var menu = new ContextMenu();
-        menu.Items.Add(TrayMenuItem("\uE7B3", Loc.T("Показать"), ShowFromTray));
-        menu.Items.Add(TrayMenuItem("\uE720", Loc.T("Начать запись"), StartNewSessionFromTray));
-        menu.Items.Add(TrayMenuItem("\uE718", Loc.T("Плавающая панель"), ToggleFloatingWindow));
+        menu.Items.Add(TrayMenuItem(Icons.PanelTop, Loc.T("Показать"), ShowFromTray));
+        menu.Items.Add(TrayMenuItem(Icons.Mic, Loc.T("Начать запись"), StartNewSessionFromTray));
+        menu.Items.Add(TrayMenuItem(Icons.PictureInPicture2, Loc.T("Плавающая панель"), ToggleFloatingWindow));
         menu.Items.Add(new Separator());
-        var exit = TrayMenuItem("\uE7E8", Loc.T("Выход"), ExitApplication);
+        var exit = TrayMenuItem(Icons.X, Loc.T("Выход"), ExitApplication);
         exit.SetResourceReference(Control.ForegroundProperty, "Error");
         menu.Items.Add(exit);
         return menu;
@@ -340,14 +436,14 @@ public partial class MainWindow : Window
         Loc.Apply(_trayMenu);
     }
 
-    private static MenuItem TrayMenuItem(string glyph, string text, Action action)
+    private static MenuItem TrayMenuItem(Geometry geometry, string text, Action action)
     {
-        var icon = new TextBlock
+        var icon = new Icon
         {
-            Text = glyph,
-            FontFamily = (FontFamily)Application.Current.FindResource("IconFont"),
-            FontSize = 13,
-            Width = 26,
+            Geometry = geometry,
+            Width = 15,
+            Height = 15,
+            Margin = new Thickness(0, 0, 10, 0),
             VerticalAlignment = VerticalAlignment.Center
         };
         var label = new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center };
@@ -616,6 +712,8 @@ public partial class MainWindow : Window
     private void Window_StateChanged(object? sender, EventArgs e)
     {
         if (WindowState != WindowState.Minimized) _restoreWindowState = WindowState;
+        UpdateMaximizeGlyph();
+        if (!_isFullScreen) UpdateWindowChromeTheme();
     }
 
 
@@ -736,13 +834,13 @@ public partial class MainWindow : Window
     private void StopAndCopyFromFloating()
     {
         if (_isRecording) { _copyAfterTranscription = true; StopRecording(); return; }
-        if (_isTranscribing || _finishingRecording) { _copyAfterTranscription = true; FloatingStatus("…  Ожидание расшифровки"); return; }
+        if (_isTranscribing || _finishingRecording) { _copyAfterTranscription = true; FloatingStatus("Ожидание расшифровки"); return; }
         if (string.IsNullOrWhiteSpace(_currentTranscript) || _currentTranscript.StartsWith("Готово к записи", StringComparison.Ordinal) || _currentTranscript.StartsWith("Аудио", StringComparison.Ordinal))
         {
             FloatingStatus("Нет текста для копирования");
             return;
         }
-        if (CopyToClipboard(_currentTranscript)) FloatingStatus("✓  Текст скопирован");
+        if (CopyToClipboard(_currentTranscript)) FloatingStatus("Текст скопирован");
     }
 
     private void FloatingStatus(string text) => _floatingWindow?.SetNotice(text);
@@ -750,10 +848,17 @@ public partial class MainWindow : Window
     private void ShowCopyNotice()
     {
         if (!IsVisible || WindowState == WindowState.Minimized) return;
-        CopyNoticeText.Text = Loc.T("✓  Текст скопирован");
+        CopyNoticeText.Text = Loc.T("Текст скопирован");
         CopyNotice.Visibility = Visibility.Visible;
+        Motion.ToastIn(CopyNotice);
         _copyNoticeTimer.Stop();
         _copyNoticeTimer.Start();
+    }
+
+    private void HideCopyNotice()
+    {
+        if (CopyNotice.Visibility != Visibility.Visible) return;
+        Motion.ToastOut(CopyNotice, () => CopyNotice.Visibility = Visibility.Collapsed);
     }
 
     private bool CopyToClipboard(string? text)
@@ -808,22 +913,23 @@ public partial class MainWindow : Window
     {
         if (_currentPage == "Текстовый редактор" && page != "Текстовый редактор") FlushEditorDraft();
         _currentPage = page;
+        HeaderActions.Visibility = page == "Голосовая студия" ? Visibility.Visible : Visibility.Collapsed;
         PageTitle.Text = Loc.PageTitle(page);
-        PageEyebrow.Text = page == "Главная" ? "YOUR VOICE, IN FOCUS" : "VOICEDESK STUDIO  /  WORKSPACE";
         foreach (var button in FindVisualChildren<Button>(this).Where(button => button.Tag is string))
         {
             var active = (string)button.Tag == page;
-            button.Background = active ? Brush("AccentSoft") : Brushes.Transparent;
+            button.Background = Brushes.Transparent;
             button.Foreground = active ? Brush("Accent") : Brush("Ink");
             button.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
         }
+        UpdateNavIndicator(true);
         UpdateWindowChromeTheme();
 
         switch (page)
         {
             case "Главная": ShowDashboard(); break;
             case "Голосовая студия": ShowStudio(); break;
-            case "Floating Dictation": ShowFloatingPage(); break;
+            case "Плавающая панель": ShowFloatingPage(); break;
             case "История диктовок": ShowHistory(); break;
             case "Текстовый редактор": ShowEditor(); break;
             case "Словарь": ShowDictionary(); break;
@@ -831,6 +937,7 @@ public partial class MainWindow : Window
             case "Настройки": ShowSettings(); break;
             case "О программе": ShowAbout(); break;
         }
+        AnimatePageTransition();
     }
 
     private void NewDictation_Click(object sender, RoutedEventArgs e) => Navigate("Голосовая студия");
@@ -844,14 +951,16 @@ public partial class MainWindow : Window
         {
             _stateBeforeFullScreen = WindowState;
             _isFullScreen = true;
-            WindowStyle = WindowStyle.None;
+            TitleBar.Visibility = Visibility.Collapsed;
+            TitleBarRow.Height = new GridLength(0);
             WindowState = WindowState.Maximized;
         }
         else
         {
             _isFullScreen = false;
+            TitleBar.Visibility = Visibility.Visible;
+            TitleBarRow.Height = new GridLength(46);
             WindowState = WindowState.Normal;
-            WindowStyle = WindowStyle.SingleBorderWindow;
             WindowState = _stateBeforeFullScreen == WindowState.Maximized ? WindowState.Maximized : WindowState.Normal;
         }
     }
@@ -869,133 +978,104 @@ public partial class MainWindow : Window
         var windowWidth = LayoutWindowWidth;
         var isNarrow = windowWidth < 940;
 
-        // Use Grid with Auto rows so nothing scrolls on the main page
-        var content = new Grid();
-        content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var content = new StackPanel();
 
         // ---- Stats row ----
-        var stats = new UniformGrid { Columns = isNarrow ? 2 : 4, Margin = new Thickness(0, 0, 0, 12) };
+        var stats = new UniformGrid { Columns = isNarrow ? 2 : 4, Margin = new Thickness(0, 0, 0, isNarrow ? 6 : 16) };
         _statGrid = stats;
         AddStatCard(stats, "Сессии", _sessions.Count.ToString(), "сохранённых диктовок");
         AddStatCard(stats, "Распознано слов", words.ToString("N0"), "во всех сессиях");
         AddStatCard(stats, "Время записи", FormatDuration(seconds), "аудио на устройстве");
         AddStatCard(stats, "Сегодня", todayWords.ToString("N0"), "слов в новых заметках", last: true);
-        Grid.SetRow(stats, 0); content.Children.Add(stats);
+        content.Children.Add(stats);
 
-        // ---- Hero + Right: side-by-side on wide, stacked on narrow ----
-        UIElement centerContent;
-        if (isNarrow)
-        {
-            var centerStack = new StackPanel();
-            var hero = Card();
-            hero.Padding = new Thickness(14, 12, 14, 12);
-            var heroContent = new StackPanel();
-            heroContent.Children.Add(new TextBlock { Text = "ГОЛОС  →  ТЕКСТ", FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = Brush("Accent") });
-            heroContent.Children.Add(new TextBlock { Text = "Дайте словам прозвучать.", FontSize = 18, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 6, 0, 3), TextWrapping = TextWrapping.Wrap });
-            heroContent.Children.Add(new TextBlock { Text = "Записывайте идеи, расшифровывайте речь локально и возвращайтесь к работе, не переключаясь между инструментами.", TextWrapping = TextWrapping.Wrap, Foreground = Brush("MutedInk"), FontSize = 11.5, LineHeight = 17, Margin = new Thickness(0, 0, 0, 12) });
-            var heroActions = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
-            heroActions.Children.Add(ActionButton("●  Начать диктовку", () => StartRecording(), primary: true, margin: new Thickness(0, 0, 6, 6)));
-            heroActions.Children.Add(ActionButton("▣  Floating Dictation", EnsureFloatingWindow, margin: new Thickness(0, 0, 0, 6)));
-            heroContent.Children.Add(heroActions);
-            var privacy = new Border { Background = Brush("SoftSurface"), CornerRadius = new CornerRadius(9), Padding = new Thickness(10, 8, 10, 8) };
-            privacy.Child = new TextBlock { Text = "Локальная обработка  ·  Записи и тексты хранятся в папке пользователя.", Foreground = Brush("MutedInk"), FontSize = 10, TextWrapping = TextWrapping.Wrap };
-            heroContent.Children.Add(privacy);
-            hero.Child = heroContent;
-            centerStack.Children.Add(hero);
+        // ---- Hero ----
+        var hero = Card();
+        hero.Padding = new Thickness(isNarrow ? 20 : 24);
+        var heroContent = new StackPanel();
+        heroContent.Children.Add(new TextBlock { Text = "Голос в текст", FontSize = 12, FontWeight = FontWeights.Medium, Foreground = Brush("Accent") });
+        heroContent.Children.Add(new TextBlock { Text = "Дайте словам прозвучать.", FontSize = isNarrow ? 22 : 28, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 8), TextWrapping = TextWrapping.Wrap });
+        heroContent.Children.Add(new TextBlock { Text = "Записывайте идеи, расшифровывайте речь локально и возвращайтесь к работе, не переключаясь между инструментами.", TextWrapping = TextWrapping.Wrap, Foreground = Brush("MutedInk"), FontSize = isNarrow ? 12.5 : 13, LineHeight = isNarrow ? 19 : 20, Margin = new Thickness(0, 0, 0, 16) });
+        var heroActions = new WrapPanel();
+        heroActions.Children.Add(IconActionButton(Icons.Mic, "Начать диктовку", () => StartRecording(), primary: true, margin: new Thickness(0, 0, 8, 8)));
+        heroActions.Children.Add(IconActionButton(Icons.PictureInPicture2, "Плавающая панель", EnsureFloatingWindow, margin: new Thickness(0, 0, 0, 8)));
+        heroContent.Children.Add(heroActions);
+        var privacy = new Border { Background = Brushes.Transparent, Padding = new Thickness(0, 4, 0, 0), Margin = new Thickness(0, 8, 0, 0) };
+        privacy.Child = new TextBlock { Text = "Локальная обработка  ·  Записи и тексты хранятся в папке пользователя.", Foreground = Brush("MutedInk"), FontSize = 11, TextWrapping = TextWrapping.Wrap };
+        heroContent.Children.Add(privacy);
+        hero.Child = heroContent;
 
-            var right = Card();
-            right.Padding = new Thickness(14);
-            var rightContent = new StackPanel();
-            rightContent.Children.Add(new TextBlock { Text = "Быстрый доступ", FontSize = 13, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 5) });
-            AddQuickAction(rightContent, "◉   Голосовая студия", "Запись и расшифровка", () => Navigate("Голосовая студия"));
-            AddQuickAction(rightContent, "▤   История", "Найти прошлые заметки", () => Navigate("История диктовок"));
-            AddQuickAction(rightContent, "¶   Редактор", "Продолжить работу с текстом", () => Navigate("Текстовый редактор"));
-            AddQuickAction(rightContent, "⚙   Микрофон", "Устройства и параметры", () => Navigate("Настройки"));
-            if (latestSession is not null) AddQuickAction(rightContent, "↻   Продолжить последнюю", latestSession.Title, () => OpenSessionInEditor(latestSession));
-            AddQuickAction(rightContent, "⌁   Словарь", Loc.F("Пользовательских замен: {0}", _dictionary.Count), () => Navigate("Словарь"));
-            right.Child = rightContent;
-            centerStack.Children.Add(right);
+        // ---- Quick access ----
+        var right = Card();
+        right.Padding = new Thickness(isNarrow ? 16 : 20);
+        var rightContent = new StackPanel();
+        rightContent.Children.Add(new TextBlock { Text = "Быстрый доступ", FontSize = 14, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8) });
+        AddQuickAction(rightContent, Icons.Mic, "Голосовая студия", "Запись и расшифровка", () => Navigate("Голосовая студия"));
+        AddQuickAction(rightContent, Icons.History, "История", "Найти прошлые заметки", () => Navigate("История диктовок"));
+        AddQuickAction(rightContent, Icons.FileText, "Редактор", "Продолжить работу с текстом", () => Navigate("Текстовый редактор"));
+        AddQuickAction(rightContent, Icons.Settings, "Микрофон", "Устройства и параметры", () => Navigate("Настройки"));
+        if (latestSession is not null) AddQuickAction(rightContent, Icons.History, "Продолжить последнюю", latestSession.Title, () => OpenSessionInEditor(latestSession));
+        AddQuickAction(rightContent, Icons.BookOpen, "Словарь", Loc.F("Пользовательских замен: {0}", _dictionary.Count), () => Navigate("Словарь"));
+        right.Child = rightContent;
 
-            _dashCenter = right;
-            _dashHero = hero;
-            _dashRight = right;
-            centerContent = centerStack;
-        }
-        else
-        {
-            var center = new Grid();
-            center.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.45, GridUnitType.Star) });
-            center.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.9, GridUnitType.Star) });
-
-            var hero = Card(); hero.Padding = new Thickness(20);
-            var heroContent = new StackPanel();
-            heroContent.Children.Add(new TextBlock { Text = "ГОЛОС  →  ТЕКСТ", FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = Brush("Accent") });
-            heroContent.Children.Add(new TextBlock { Text = "Дайте словам прозвучать.", FontSize = 22, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 4), TextWrapping = TextWrapping.Wrap });
-            heroContent.Children.Add(new TextBlock { Text = "Записывайте идеи, расшифровывайте речь локально и возвращайтесь к работе, не переключаясь между инструментами.", TextWrapping = TextWrapping.Wrap, Foreground = Brush("MutedInk"), FontSize = 12.5, LineHeight = 18, Margin = new Thickness(0, 0, 0, 14) });
-            var heroActions = new WrapPanel();
-            heroActions.Children.Add(ActionButton("●  Начать диктовку", () => StartRecording(), primary: true, margin: new Thickness(0, 0, 8, 8)));
-            heroActions.Children.Add(ActionButton("▣  Floating Dictation", EnsureFloatingWindow, margin: new Thickness(0, 0, 0, 8)));
-            heroContent.Children.Add(heroActions);
-            var privacy = new Border { Background = Brush("SoftSurface"), CornerRadius = new CornerRadius(9), Padding = new Thickness(10, 8, 10, 8), Margin = new Thickness(0, 12, 0, 0) };
-            privacy.Child = new TextBlock { Text = "Локальная обработка  ·  Записи и тексты хранятся в папке пользователя.", Foreground = Brush("MutedInk"), FontSize = 10.5, TextWrapping = TextWrapping.Wrap };
-            heroContent.Children.Add(privacy);
-            hero.Child = heroContent;
-            Grid.SetColumn(hero, 0); center.Children.Add(hero);
-
-            var right = Card(); right.Padding = new Thickness(16);
-            var rightContent = new StackPanel();
-            rightContent.Children.Add(new TextBlock { Text = "Быстрый доступ", FontSize = 14, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6) });
-            AddQuickAction(rightContent, "◉   Голосовая студия", "Запись и расшифровка", () => Navigate("Голосовая студия"));
-            AddQuickAction(rightContent, "▤   История", "Найти прошлые заметки", () => Navigate("История диктовок"));
-            AddQuickAction(rightContent, "¶   Редактор", "Продолжить работу с текстом", () => Navigate("Текстовый редактор"));
-            AddQuickAction(rightContent, "⚙   Микрофон", "Устройства и параметры", () => Navigate("Настройки"));
-            if (latestSession is not null) AddQuickAction(rightContent, "↻   Продолжить последнюю", latestSession.Title, () => OpenSessionInEditor(latestSession));
-            AddQuickAction(rightContent, "⌁   Словарь", Loc.F("Пользовательских замен: {0}", _dictionary.Count), () => Navigate("Словарь"));
-            right.Child = rightContent;
-            Grid.SetColumn(right, 1); center.Children.Add(right);
-
-            _dashCenter = center;
-            _dashHero = hero;
-            _dashRight = right;
-            centerContent = center;
-        }
-        Grid.SetRow(centerContent, 1); content.Children.Add(centerContent);
-
-        // ---- Recent sessions row ----
+        // ---- Recent sessions ----
         var recent = Card();
-        recent.Padding = new Thickness(14, 12, 14, 12);
-        recent.Margin = new Thickness(0, 0, 0, 0);
+        recent.Padding = new Thickness(12, 12, 12, 0);
         var recentStack = new StackPanel();
-        var recentHeader = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 3) };
-        var historyButton = ActionButton("Вся история  →", () => Navigate("История диктовок"), margin: new Thickness(6, 0, 0, 0), compact: true);
+        var recentHeader = new DockPanel { LastChildFill = true, Margin = new Thickness(4, 0, 0, 0) };
+        var historyButton = IconActionButton(Icons.ArrowRight, "Вся история", () => Navigate("История диктовок"), margin: new Thickness(6, 0, 0, 0), compact: true);
         DockPanel.SetDock(historyButton, Dock.Right); recentHeader.Children.Add(historyButton);
         recentHeader.Children.Add(new TextBlock { Text = "Недавние сессии", FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
         recentStack.Children.Add(recentHeader);
-        var recentSessions = _sessions.OrderByDescending(session => session.CreatedAt).Take(isNarrow ? 2 : 3).ToList();
+        var recentSessions = _sessions.OrderByDescending(session => session.CreatedAt).Take(2).ToList();
         if (recentSessions.Count == 0)
-            recentStack.Children.Add(EmptyState("Здесь появятся ваши голосовые заметки", "Создайте первую сессию, чтобы сохранить расшифровку и исходную аудиозапись."));
-        else foreach (var session in recentSessions) recentStack.Children.Add(SessionRow(session, false));
+        {
+            var empty = EmptyStatePanel("Здесь появятся ваши голосовые заметки", "Создайте первую сессию, чтобы сохранить расшифровку и исходную аудиозапись.");
+            empty.Margin = new Thickness(8, 16, 8, 20);
+            recentStack.Children.Add(empty);
+        }
+        else
+        {
+            for (var index = 0; index < recentSessions.Count; index++)
+            {
+                var row = SessionRow(recentSessions[index], false);
+                if (index == recentSessions.Count - 1 && row is FrameworkElement element) element.Margin = new Thickness(0);
+                recentStack.Children.Add(row);
+            }
+        }
         recent.Child = recentStack;
-        Grid.SetRow(recent, 2); content.Children.Add(recent);
 
-        PageHost.Content = content;
+        var center = new Grid();
+        center.Children.Add(hero);
+        center.Children.Add(recent);
+        center.Children.Add(right);
+        _dashCenter = center;
+        _dashHero = hero;
+        _dashRight = right;
+        _dashRecent = recent;
+        _dashWide = null;
+        content.Children.Add(center);
+
+        PageHost.Content = ScrollContent(content);
         LocalizeCurrentPage();
     }
 
     private void ShowStudio()
     {
         ResetPageState();
-        var statusCard = Card(); statusCard.Padding = new Thickness(17, 12, 17, 12); statusCard.Margin = new Thickness(0, 0, 0, 14);
+        var statusCard = Card(); statusCard.Padding = new Thickness(16, 12, 16, 12); statusCard.Margin = new Thickness(0, 0, 0, 16);
         var statusLine = new DockPanel();
-        _recordingState = new TextBlock { Text = _isRecording ? (_isPaused ? "Ⅱ  Пауза" : "●  Идёт запись") : "○  Готово к записи", FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-        statusLine.Children.Add(_recordingState);
-        _recordingClock = new TextBlock { Text = FormatDuration(_isRecording ? (int)(DateTime.Now - _recordingStarted).TotalSeconds : 0), FontSize = 13, FontFamily = new FontFamily("Consolas"), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Foreground = Brush("MutedInk") };
+        var statePanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        _recordingStateIcon = new Icon { Geometry = Icons.Circle, Width = 12, Height = 12, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center, Foreground = Brush("Accent") };
+        _recordingState = new TextBlock { Text = Loc.T(_isRecording ? (_isPaused ? "Пауза" : "Идёт запись") : "Готово к записи"), FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        statePanel.Children.Add(_recordingStateIcon);
+        statePanel.Children.Add(_recordingState);
+        statusLine.Children.Add(statePanel);
+        _recordingClock = new TextBlock { Text = FormatDuration(_isRecording ? (int)(DateTime.Now - _recordingStarted).TotalSeconds : 0), FontSize = 13, FontFamily = ResFont("MonoFont"), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Foreground = Brush("MutedInk") };
         DockPanel.SetDock(_recordingClock, Dock.Right); statusLine.Children.Add(_recordingClock);
         statusCard.Child = statusLine;
 
-        var transcript = Card(); transcript.Padding = new Thickness(22);
+        var transcript = Card(); transcript.Padding = new Thickness(24);
         var transcriptPanel = new Grid();
         transcriptPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         transcriptPanel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -1003,13 +1083,14 @@ public partial class MainWindow : Window
         var transcriptHeader = new DockPanel { Margin = new Thickness(0, 0, 0, 12), LastChildFill = true };
         var titleBlock = new TextBlock { Text = "Расшифровка", FontSize = 15, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
         transcriptHeader.Children.Add(titleBlock);
-        _copyTranscriptButton = ActionButton("Копировать", () => CopyToClipboard(_currentTranscript), compact: true, margin: new Thickness(8, 0, 0, 0));
+        _copyTranscriptButton = IconActionButton(Icons.Copy, "Копировать", () => CopyToClipboard(_currentTranscript), compact: true, margin: new Thickness(8, 0, 0, 0));
         _copyTranscriptButton.ToolTip = string.IsNullOrWhiteSpace(_currentTranscript) ? Loc.T("Нет текста для копирования") : Loc.T("Скопировать расшифровку в буфер обмена");
         _copyTranscriptButton.IsEnabled = !string.IsNullOrWhiteSpace(_currentTranscript);
         DockPanel.SetDock(_copyTranscriptButton, Dock.Right);
         transcriptHeader.Children.Add(_copyTranscriptButton);
         var offlineBadge = new Border { Background = Brush("SoftSurface"), CornerRadius = new CornerRadius(8), Padding = new Thickness(9, 4, 9, 4), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
-        offlineBadge.Child = new TextBlock { Text = "Только локально", FontSize = 10, Foreground = Brush("MutedInk") };
+        offlineBadge.Margin = new Thickness(8, 0, 0, 0);
+        offlineBadge.Child = new TextBlock { Text = "Только локально", FontSize = 11, Foreground = Brush("MutedInk") };
         transcriptHeader.Children.Add(offlineBadge);
         Grid.SetRow(transcriptHeader, 0); transcriptPanel.Children.Add(transcriptHeader);
         _liveTranscript = new TextBlock { Text = string.IsNullOrWhiteSpace(_currentTranscript) ? "Готово к записи. Результат распознавания появится здесь." : Loc.T(_currentTranscript), FontSize = 14, LineHeight = 23, Foreground = string.IsNullOrWhiteSpace(_currentTranscript) ? Brush("MutedInk") : Brush("Ink"), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Top };
@@ -1022,72 +1103,78 @@ public partial class MainWindow : Window
 
         var controls = Card(); controls.Padding = new Thickness(20);
         var panel = new StackPanel();
-        panel.Children.Add(new TextBlock { Text = "Студия", FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 15) });
-        panel.Children.Add(FieldLabel("МИКРОФОН"));
-        var micRow = new Grid { Margin = new Thickness(0, 6, 0, 14) };
+        panel.Children.Add(new TextBlock { Text = "Параметры записи", FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 16) });
+        panel.Children.Add(FieldLabel("Микрофон", 12));
+        var micRow = new Grid { Margin = new Thickness(0, 6, 0, 16) };
         micRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         micRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var microphonePicker = new System.Windows.Controls.ComboBox { ItemsSource = GetMicrophoneNames(), SelectedIndex = GetSelectedMicrophoneIndex() };
         microphonePicker.SelectionChanged += (_, _) => { if (microphonePicker.SelectedIndex >= 0) { SelectedMicrophoneIndex = microphonePicker.SelectedIndex; RefreshMicrophoneStatus(); } };
         micRow.Children.Add(microphonePicker);
-        var refresh = ActionButton("Обновить", () => { RefreshMicrophoneStatus(); ShowStudio(); }, margin: new Thickness(8, 0, 0, 0), compact: true);
+        var refresh = IconActionButton(Icons.RefreshCw, "Обновить", () => { RefreshMicrophoneStatus(); ShowStudio(); }, margin: new Thickness(8, 0, 0, 0), compact: true);
         refresh.Height = 38; refresh.ToolTip = "Обновить список устройств записи";
         Grid.SetColumn(refresh, 1); micRow.Children.Add(refresh);
         panel.Children.Add(micRow);
 
-        var pair = new Grid { Margin = new Thickness(0, 0, 0, 14) };
+        var pair = new Grid { Margin = new Thickness(0, 0, 0, 16) };
         pair.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         pair.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var rateStack = new StackPanel { Margin = new Thickness(0, 0, 5, 0) };
-        rateStack.Children.Add(FieldLabel("ЧАСТОТА, ГЦ"));
+        var rateStack = new StackPanel { Margin = new Thickness(0, 0, 6, 0) };
+        rateStack.Children.Add(FieldLabel("Частота, Гц", 12));
         var sampleRatePicker = new System.Windows.Controls.ComboBox { ItemsSource = new[] { 16000, 44100, 48000 }, SelectedItem = _sampleRate, Margin = new Thickness(0, 6, 0, 0) };
         sampleRatePicker.SelectionChanged += (_, _) => { if (sampleRatePicker.SelectedItem is int sampleRate) { _sampleRate = sampleRate; SaveSettings(); } };
         rateStack.Children.Add(sampleRatePicker);
         Grid.SetColumn(rateStack, 0); pair.Children.Add(rateStack);
-        var channelStack = new StackPanel { Margin = new Thickness(5, 0, 0, 0) };
-        channelStack.Children.Add(FieldLabel("КАНАЛЫ"));
+        var channelStack = new StackPanel { Margin = new Thickness(6, 0, 0, 0) };
+        channelStack.Children.Add(FieldLabel("Каналы", 12));
         var channelsPicker = new System.Windows.Controls.ComboBox { ItemsSource = new[] { Loc.T("Моно"), Loc.T("Стерео") }, SelectedIndex = _channels - 1, Margin = new Thickness(0, 6, 0, 0) };
         channelsPicker.SelectionChanged += (_, _) => { if (channelsPicker.SelectedIndex >= 0) { _channels = channelsPicker.SelectedIndex + 1; SaveSettings(); } };
         channelStack.Children.Add(channelsPicker);
         Grid.SetColumn(channelStack, 1); pair.Children.Add(channelStack);
         panel.Children.Add(pair);
 
-        panel.Children.Add(FieldLabel("ВХОДЯЩИЙ СИГНАЛ"));
+        panel.Children.Add(FieldLabel("Входящий сигнал", 12));
         _levelBar = new ProgressBar { Height = 6, Maximum = 100, Value = 0, Margin = new Thickness(0, 9, 0, 6), Foreground = Brush("Accent") }; panel.Children.Add(_levelBar);
-        _levelLabel = new TextBlock { Text = "Ожидание сигнала", FontSize = 11, Foreground = Brush("MutedInk"), Margin = new Thickness(0, 0, 0, 14) }; panel.Children.Add(_levelLabel);
+        _levelLabel = new TextBlock { Text = "Ожидание сигнала", FontSize = 11, Foreground = Brush("MutedInk"), Margin = new Thickness(0, 0, 0, 16) }; panel.Children.Add(_levelLabel);
 
-        panel.Children.Add(new Border { Height = 1, Background = Brush("Border"), Margin = new Thickness(0, 0, 0, 14) });
-        var recordRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
-        _recordButton = ActionButton(_isRecording ? (_isPaused ? "▶  Продолжить" : "Ⅱ  Пауза") : "●  Начать диктовку", ToggleRecording, primary: true, compact: true);
-        _recordButton.MinHeight = 42;
-        _recordButton.Width = 170;
+        panel.Children.Add(new Border { Height = 1, Background = Brush("Border"), Margin = new Thickness(0, 0, 0, 16) });
+        var recordRow = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
+        _recordButton = ActionButton("", ToggleRecording, primary: true, compact: true, margin: new Thickness(0, 0, 0, 8));
+        _recordButton.Content = IconLabel(Icons.Mic, "", out var recordLabel, out var recordIcon);
+        _recordButtonLabel = recordLabel;
+        _recordButtonIcon = recordIcon;
+        _recordButton.MinHeight = 40;
         _recordButton.HorizontalContentAlignment = HorizontalAlignment.Center;
         recordRow.Children.Add(_recordButton);
-        _stopButton = ActionButton("■  Завершить и сохранить", () => StopRecording(), compact: true);
-        _stopButton.MinHeight = 42;
-        _stopButton.Width = 170;
+        _stopButton = IconActionButton(Icons.Square, "Завершить и сохранить", () => StopRecording(), compact: true, margin: new Thickness(0, 0, 0, 8));
+        _stopButton.MinHeight = 40;
         _stopButton.HorizontalContentAlignment = HorizontalAlignment.Center;
         recordRow.Children.Add(_stopButton);
         if (_isTranscribing)
-            recordRow.Children.Add(ActionButton("Отменить распознавание", () => _recognitionCancellation?.Cancel(), compact: true));
+        {
+            var cancelRecognition = ActionButton("Отменить распознавание", () => _recognitionCancellation?.Cancel(), compact: true, margin: new Thickness(0, 0, 0, 8));
+            recordRow.Children.Add(cancelRecognition);
+        }
         panel.Children.Add(recordRow);
-        var quickRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 0) };
-        var playLatest = ActionButton("▶  Прослушать", () => { var recent = _sessions.FirstOrDefault(session => session.AudioPath is not null && File.Exists(session.AudioPath)); if (recent is not null) PlayAudio(recent); else Dialogs.Info(this, "VoiceDesk Studio", "Сохранённых аудиозаписей пока нет."); }, compact: true, margin: new Thickness(0, 0, 6, 0));
+        var quickRow = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 0) };
+        var playLatest = IconActionButton(Icons.Play, "Прослушать", () => { var recent = _sessions.FirstOrDefault(session => session.AudioPath is not null && File.Exists(session.AudioPath)); if (recent is not null) PlayAudio(recent); else Dialogs.Info(this, "VoiceDesk Studio", "Сохранённых аудиозаписей пока нет."); }, compact: true, margin: new Thickness(0, 0, 8, 8));
         playLatest.ToolTip = "Прослушать последнюю сохранённую запись";
         playLatest.MinHeight = 36;
-        var floatingButton = ActionButton("▣  Floating", EnsureFloatingWindow, compact: true, margin: new Thickness(6, 0, 0, 0));
+        var floatingButton = IconActionButton(Icons.PictureInPicture2, "Плавающая панель", EnsureFloatingWindow, compact: true, margin: new Thickness(0, 0, 8, 8));
         floatingButton.ToolTip = "Открыть плавающую панель диктовки";
         floatingButton.MinHeight = 36;
         quickRow.Children.Add(playLatest); quickRow.Children.Add(floatingButton);
-        quickRow.Children.Add(ActionButton("Импорт WAV…", ChooseAudioFiles, compact: true));
+        var importButton = IconActionButton(Icons.Upload, "Импорт WAV…", ChooseAudioFiles, compact: true, margin: new Thickness(0, 0, 8, 8));
+        importButton.MinHeight = 36;
+        quickRow.Children.Add(importButton);
         if (_batchRunning) quickRow.Children.Add(ActionButton(_batchPaused ? "Продолжить очередь" : "Пауза очереди", () => { _batchPaused = !_batchPaused; ShowStudio(); }, compact: true));
         panel.Children.Add(quickRow);
 
         var engineKey = _isTranscribing
             ? $"Локальная модель {_activeSpeech.ModelDisplayName} распознаёт запись…"
             : $"Офлайн-распознавание: {_activeSpeech.EngineName}. Интернет и языковые пакеты Windows не требуются.";
-        var engineNote = new Border { Background = Brush("SoftSurface"), CornerRadius = new CornerRadius(9), Padding = new Thickness(11, 9, 11, 9), Margin = new Thickness(0, 16, 0, 0) };
-        engineNote.Child = new TextBlock { Text = Loc.T(engineKey), TextWrapping = TextWrapping.Wrap, FontSize = 10, LineHeight = 15, Foreground = Brush("MutedInk") }; panel.Children.Add(engineNote);
+        var engineNote = new Border { Background = Brush("SoftSurface"), CornerRadius = new CornerRadius(9), Padding = new Thickness(12, 10, 12, 10), Margin = new Thickness(0, 16, 0, 0) };
+        engineNote.Child = new TextBlock { Text = Loc.T(engineKey), TextWrapping = TextWrapping.Wrap, FontSize = 11, LineHeight = 16, Foreground = Brush("MutedInk") }; panel.Children.Add(engineNote);
         controls.Child = panel;
 
         if (_studioStackedLayout)
@@ -1122,22 +1209,21 @@ public partial class MainWindow : Window
         LocalizeCurrentPage();
     }
 
-    private static TextBlock FieldLabel(string text) => new() { Text = text, FontSize = 9, FontWeight = FontWeights.SemiBold, Foreground = Application.Current.MainWindow.FindResource("MutedInk") as Brush };
+    private static TextBlock FieldLabel(string text, double fontSize) => new() { Text = text, FontSize = fontSize, FontWeight = FontWeights.Medium, Foreground = Application.Current.MainWindow.FindResource("MutedInk") as Brush };
 
     private void ShowFloatingPage()
     {
         var panel = new StackPanel();
         var hero = Card(); hero.Padding = new Thickness(24);
         var heroContent = new StackPanel();
-        heroContent.Children.Add(new TextBlock { Text = "FLOATING DICTATION", FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = Brush("Accent") });
-        heroContent.Children.Add(new TextBlock { Text = "Диктовка поверх других окон", FontSize = 22, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 6) });
-        heroContent.Children.Add(new TextBlock { Text = "Компактная панель остаётся поверх приложений: записывайте, ставьте паузу и копируйте текст, не переключая окна.", TextWrapping = TextWrapping.Wrap, Foreground = Brush("MutedInk"), FontSize = 13, LineHeight = 19 });
+        heroContent.Children.Add(new TextBlock { Text = "Диктовка поверх других окон", FontSize = 24, FontWeight = FontWeights.SemiBold });
+        heroContent.Children.Add(new TextBlock { Text = "Компактная панель остаётся поверх приложений: записывайте, ставьте паузу и копируйте текст, не переключая окна.", TextWrapping = TextWrapping.Wrap, Foreground = Brush("MutedInk"), FontSize = 13, LineHeight = 20, Margin = new Thickness(0, 6, 0, 0) });
         var keys = new WrapPanel { Margin = new Thickness(0, 14, 0, 0) };
         keys.Children.Add(KeyHint("Ctrl + Shift + Space", "запись / пауза"));
         keys.Children.Add(KeyHint("Ctrl + Shift + Enter", "завершить"));
         keys.Children.Add(KeyHint("Ctrl + Shift + F9", "показать / скрыть панель"));
         heroContent.Children.Add(keys);
-        heroContent.Children.Add(ActionButton("▣  Открыть плавающую панель", EnsureFloatingWindow, primary: true, margin: new Thickness(0, 16, 0, 0)));
+        heroContent.Children.Add(IconActionButton(Icons.PictureInPicture2, "Открыть плавающую панель", EnsureFloatingWindow, primary: true, margin: new Thickness(0, 16, 0, 0)));
         hero.Child = heroContent;
         panel.Children.Add(hero);
         panel.Children.Add(SettingRow("Быстрый запуск", "Открыть компактную панель поверх активного приложения и сразу перейти к записи.", "Показать и начать", () => { if (_floatingWindow is null) ToggleFloatingWindow(); StartNewSessionFromTray(); }));
@@ -1148,9 +1234,9 @@ public partial class MainWindow : Window
     private static Border KeyHint(string key, string meaning)
     {
         var content = new StackPanel { Orientation = Orientation.Horizontal };
-        content.Children.Add(new TextBlock { Text = key, FontSize = 11, FontWeight = FontWeights.SemiBold });
-        content.Children.Add(new TextBlock { Text = "  —  " + Loc.T(meaning), FontSize = 11, Foreground = Application.Current.MainWindow.FindResource("MutedInk") as Brush });
-        return new Border { Background = Application.Current.MainWindow.FindResource("SoftSurface") as Brush, CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(0, 0, 8, 8), Child = content };
+        content.Children.Add(new TextBlock { Text = key, FontFamily = ResFont("MonoFont"), FontSize = 11, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        content.Children.Add(new TextBlock { Text = "  ·  " + Loc.T(meaning), FontSize = 11, Foreground = Application.Current.MainWindow.FindResource("MutedInk") as Brush, VerticalAlignment = VerticalAlignment.Center });
+        return new Border { Style = (Style)Application.Current.FindResource("KeyPill"), Margin = new Thickness(0, 0, 8, 8), Child = content };
     }
 
     private void ShowHistory()
@@ -1172,13 +1258,13 @@ public partial class MainWindow : Window
 
         bar.Children.Add(sort);
 
-        var restore = ActionButton(Loc.F("Корзина ({0})", _trash.Count), ShowTrash, margin: new Thickness(0, 0, 8, 8));
+        var restore = IconActionButton(Icons.Trash2, Loc.F("Корзина ({0})", _trash.Count), ShowTrash, margin: new Thickness(0, 0, 8, 8));
         restore.Height = 40; restore.VerticalAlignment = VerticalAlignment.Center;
         restore.ToolTip = "Открыть корзину удалённых диктовок";
         DockPanel.SetDock(restore, Dock.Right);
         bar.Children.Add(restore);
 
-        var export = ActionButton("Экспорт…", () => ExportSelectedSession(), margin: new Thickness(0, 0, 0, 8));
+        var export = IconActionButton(Icons.Upload, "Экспорт…", () => ExportSelectedSession(), margin: new Thickness(0, 0, 0, 8));
         export.Height = 40; export.VerticalAlignment = VerticalAlignment.Center;
         export.ToolTip = "Экспортировать выбранную диктовку";
         DockPanel.SetDock(export, Dock.Right);
@@ -1306,7 +1392,7 @@ public partial class MainWindow : Window
     private void ShowTrash()
     {
         var panel = new StackPanel();
-        panel.Children.Add(ActionButton("←  Назад в историю", () => Navigate("История диктовок"), margin: new Thickness(0, 0, 0, 14), compact: true));
+        panel.Children.Add(IconActionButton(Icons.ArrowLeft, "Назад в историю", () => Navigate("История диктовок"), margin: new Thickness(0, 0, 0, 16), compact: true));
         if (_trash.Count == 0)
         {
             panel.Children.Add(EmptyState("Корзина пуста", "Удалённые диктовки появятся здесь. Их можно восстановить вместе с аудио или удалить навсегда."));
@@ -1383,14 +1469,14 @@ public partial class MainWindow : Window
                 selectCheck.Click += (_, _) => ToggleTrashSelection();
 
                 var actions = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
-                actions.Children.Add(ActionButton("Восстановить", () =>
+                actions.Children.Add(IconActionButton(Icons.RotateCcw, "Восстановить", () =>
                 {
                     _trash.Remove(session);
                     _sessions.Add(session);
                     _selectedSessionIds.Remove(session.Id);
                     SaveData();
                     ShowTrash();
-                }, primary: true, margin: new Thickness(0, 0, 6, 6), compact: true));
+                }, primary: true, margin: new Thickness(0, 0, 8, 8), compact: true));
                 var delete = ActionButton("Удалить навсегда", () =>
                 {
                     if (!Dialogs.Confirm(this, "Удалить навсегда", "Текст и аудиозапись будут удалены без возможности восстановления.", "Удалить навсегда", "Отмена")) return;
@@ -1399,48 +1485,30 @@ public partial class MainWindow : Window
                     _selectedSessionIds.Remove(session.Id);
                     SaveData();
                     ShowTrash();
-                }, margin: new Thickness(0, 0, 6, 6), compact: true);
+                }, margin: new Thickness(0, 0, 8, 8), compact: true);
                 delete.SetResourceReference(Control.ForegroundProperty, "Error");
                 actions.Children.Add(delete);
 
-                // Card with hover effect
                 var card = new Border
                 {
-                    Background = ResBrush("Surface"),
-                    BorderBrush = ResBrush("Border"),
-                    BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(12),
-                    Padding = new Thickness(16, 14, 16, 10),
-                    Margin = new Thickness(0, 0, 0, 10),
+                    Style = (Style)FindResource("RowCard"),
+                    Padding = new Thickness(16, 16, 16, 12),
+                    Margin = new Thickness(0, 0, 0, 12),
                     Cursor = Cursors.Hand,
                 };
                 var cardContent = new StackPanel { Orientation = Orientation.Vertical };
                 cardContent.Children.Add(bodyPanel);
                 cardContent.Children.Add(actions);
 
-                var rowContainer = new Grid
-                {
-                    ColumnDefinitions =
-                    {
-                        new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-                        new ColumnDefinition { Width = GridLength.Auto },
-                    },
-                };
+                var rowContainer = new Grid();
+                rowContainer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                rowContainer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 rowContainer.Children.Add(cardContent);
+                selectCheck.Margin = new Thickness(12, 0, 0, 0);
+                selectCheck.VerticalAlignment = VerticalAlignment.Center;
                 Grid.SetColumn(selectCheck, 1);
                 rowContainer.Children.Add(selectCheck);
                 card.Child = rowContainer;
-
-                card.MouseEnter += (_, _) =>
-                {
-                    card.Background = ResBrush("HoverSurface");
-                    card.BorderBrush = ResBrush("Accent");
-                };
-                card.MouseLeave += (_, _) =>
-                {
-                    card.Background = ResBrush("Surface");
-                    card.BorderBrush = ResBrush("Border");
-                };
 
                 // Click on card toggles selection (unless clicking a button)
                 card.PreviewMouseLeftButtonDown += (_, args) =>
@@ -1454,7 +1522,7 @@ public partial class MainWindow : Window
                 panel.Children.Add(card);
             }
         }
-        PageTitle.Text = Loc.T("Корзина"); PageEyebrow.Text = Loc.T("ИСТОРИЯ ДИКТОВОК  /  КОРЗИНА"); PageHost.Content = ScrollContent(panel);
+        PageTitle.Text = Loc.T("Корзина"); PageHost.Content = ScrollContent(panel);
         LocalizeCurrentPage();
     }
 
@@ -1471,10 +1539,10 @@ public partial class MainWindow : Window
         toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var tools = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Left };
-        tools.Children.Add(ActionButton("Копировать", () => { if (_editor is not null) CopyToClipboard(_editor.SelectedText.Length > 0 ? _editor.SelectedText : _editor.Text); }, margin: new Thickness(0, 0, 8, 0)));
-        tools.Children.Add(ActionButton("Шаблоны…", ShowTextTemplates, margin: new Thickness(0, 0, 8, 0)));
-        tools.Children.Add(ActionButton("Открыть текст…", ImportEditorText, margin: new Thickness(0, 0, 8, 0)));
-        tools.Children.Add(ActionButton("Экспорт…", ExportEditorText, margin: new Thickness(0, 0, 8, 0)));
+        tools.Children.Add(IconActionButton(Icons.Copy, "Копировать", () => { if (_editor is not null) CopyToClipboard(_editor.SelectedText.Length > 0 ? _editor.SelectedText : _editor.Text); }, margin: new Thickness(0, 0, 8, 0)));
+        tools.Children.Add(IconActionButton(Icons.FileText, Loc.T("Шаблоны…"), ShowTextTemplates, margin: new Thickness(0, 0, 8, 0)));
+        tools.Children.Add(IconActionButton(Icons.FolderOpen, "Открыть текст…", ImportEditorText, margin: new Thickness(0, 0, 8, 0)));
+        tools.Children.Add(IconActionButton(Icons.Upload, "Экспорт…", ExportEditorText, margin: new Thickness(0, 0, 8, 0)));
         if (session?.AudioPath is not null && session.Segments.Count > 0)
         {
             var segments = new System.Windows.Controls.ComboBox { MinWidth = 140, Margin = new Thickness(0, 0, 8, 0) };
@@ -1488,7 +1556,7 @@ public partial class MainWindow : Window
             tools.Children.Add(segments);
         }
         toolbar.Children.Add(tools);
-        var save = ActionButton("Сохранить", () => SaveEditorDraft(), primary: true, margin: new Thickness(0));
+        var save = IconActionButton(Icons.Save, "Сохранить", () => SaveEditorDraft(), primary: true, margin: new Thickness(0));
         save.MinWidth = 124; save.HorizontalAlignment = HorizontalAlignment.Right;
         Grid.SetColumn(save, 1); toolbar.Children.Add(save);
         Grid.SetRow(toolbar, 0); grid.Children.Add(toolbar);
@@ -1506,11 +1574,11 @@ public partial class MainWindow : Window
         editorHost.Children.Add(hint);
         Grid.SetRow(editorHost, 1); grid.Children.Add(editorHost);
 
-        var footer = new DockPanel { Margin = new Thickness(2, 10, 2, 0) };
-        var autoSave = new TextBlock { Text = "Автосохранение включено", FontSize = 11, Foreground = Brush("MutedInk"), VerticalAlignment = VerticalAlignment.Center };
+        var footer = new DockPanel { Margin = new Thickness(2, 12, 2, 0) };
+        var autoSave = new TextBlock { Text = "Автосохранение включено", FontSize = 12, Foreground = Brush("MutedInk"), VerticalAlignment = VerticalAlignment.Center };
         autoSave.SetResourceReference(TextBlock.ForegroundProperty, "MutedInk");
         DockPanel.SetDock(autoSave, Dock.Right); footer.Children.Add(autoSave);
-        var count = new TextBlock { FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
+        var count = new TextBlock { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
         count.SetResourceReference(TextBlock.ForegroundProperty, "MutedInk");
         footer.Children.Add(count);
         Grid.SetRow(footer, 2); grid.Children.Add(footer);
@@ -1542,35 +1610,39 @@ public partial class MainWindow : Window
         var panel = new StackPanel();
 
         var inputCard = Card();
-        inputCard.Padding = new Thickness(18, 16, 18, 16);
+        inputCard.Padding = new Thickness(20);
         inputCard.Margin = new Thickness(0, 0, 0, 16);
         var inputStack = new StackPanel();
-        inputStack.Children.Add(new TextBlock { Text = "Новая замена", FontSize = 14, FontWeight = FontWeights.SemiBold });
+        inputStack.Children.Add(new TextBlock { Text = "Новая замена", FontSize = 15, FontWeight = FontWeights.SemiBold });
         inputStack.Children.Add(new TextBlock
         {
             Text = "Термины и фразы применяются к итоговой расшифровке после распознавания. Формат: «как распознано => как писать».",
-            FontSize = 11.5,
-            LineHeight = 17,
+            FontSize = 12,
+            LineHeight = 18,
             Foreground = Brush("MutedInk"),
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 3, 0, 0)
         });
-        var inputRow = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(0, 12, 0, 0) };
-        var input = new TextBox { ToolTip = "Например: vosk => Vosk", MinHeight = 38 };
+        var inputRow = new Grid { Margin = new Thickness(0, 12, 0, 0) };
+        inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var input = new TextBox { ToolTip = "Например: vosk => Vosk", MinHeight = 38, Height = 38 };
         AutomationProperties.SetName(input, "Новая замена");
         inputRow.Children.Add(input);
-        var add = ActionButton("Добавить слово", () =>
+        var add = IconActionButton(Icons.Plus, "Добавить слово", () =>
         {
             if (_dictionary.Contains(input.Text.Trim())) { Dialogs.Info(this, "Словарь", "Такая замена уже есть в словаре."); return; }
             if (!string.IsNullOrWhiteSpace(input.Text)) { _dictionary.Add(input.Text.Trim()); SaveData(); ShowDictionary(); }
-        }, primary: true, margin: new Thickness(0, 8, 0, 0), stretch: true);
+        }, primary: true, margin: new Thickness(8, 0, 0, 0));
         add.MinHeight = 38;
+        add.Height = 38;
+        Grid.SetColumn(add, 1);
         inputRow.Children.Add(add);
         inputStack.Children.Add(inputRow);
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };
-        actions.Children.Add(ActionButton("Импортировать TXT…", () => ImportDictionary(panel, input), compact: true));
-        actions.Children.Add(ActionButton("Экспорт…", ExportDictionary, compact: true));
-        actions.Children.Add(ActionButton("Предпросмотр", () => PreviewDictionary(input.Text), compact: true));
+        var actions = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };
+        actions.Children.Add(IconActionButton(Icons.Upload, "Импортировать TXT…", () => ImportDictionary(panel, input), compact: true, margin: new Thickness(0, 0, 8, 8)));
+        actions.Children.Add(IconActionButton(Icons.Download, "Экспорт…", ExportDictionary, compact: true, margin: new Thickness(0, 0, 8, 8)));
+        actions.Children.Add(IconActionButton(Icons.Search, "Предпросмотр", () => PreviewDictionary(input.Text), compact: true, margin: new Thickness(0, 0, 0, 8)));
         inputStack.Children.Add(actions);
         inputCard.Child = inputStack;
         panel.Children.Add(inputCard);
@@ -1617,9 +1689,9 @@ public partial class MainWindow : Window
         }
         _dictionaryList.Children.Add(new TextBlock
         {
-            Text = Loc.F("Пользовательские замены   ·   {0}", _dictionary.Count),
-            FontSize = 11,
-            FontWeight = FontWeights.SemiBold,
+            Text = Loc.F("Пользовательские замены · {0}", _dictionary.Count),
+            FontSize = 12,
+            FontWeight = FontWeights.Medium,
             Foreground = Brush("MutedInk"),
             Margin = new Thickness(3, 0, 0, 8)
         });
@@ -1631,7 +1703,7 @@ public partial class MainWindow : Window
                 var parts = word.Split("=>", 2, StringSplitOptions.TrimEntries);
                 var line = new StackPanel { Orientation = Orientation.Horizontal };
                 line.Children.Add(new TextBlock { Text = parts[0], FontSize = 12, Foreground = Brush("MutedInk"), VerticalAlignment = VerticalAlignment.Center });
-                line.Children.Add(new TextBlock { Text = "   →   ", FontSize = 12, Foreground = Brush("MutedInk"), VerticalAlignment = VerticalAlignment.Center });
+                line.Children.Add(new Icon { Geometry = Icons.ArrowRight, Width = 14, Height = 14, Foreground = Brush("MutedInk"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0) });
                 line.Children.Add(new TextBlock { Text = parts[1], FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
                 label.Children.Add(line);
             }
@@ -1644,10 +1716,10 @@ public partial class MainWindow : Window
                 actions.Children.Add(ActionButton("Изменить", () =>
                 {
                     var dialog = new AppDialog(this, "Изменить замену", 440);
-                    dialog.Body.Children.Add(DialogUi.Label("РАСПОЗНАННОЕ СЛОВО ИЛИ ФРАЗА"));
+                    dialog.Body.Children.Add(DialogUi.Label("Распознанное слово или фраза"));
                     var source = DialogUi.Input(parts[0]);
                     dialog.Body.Children.Add(source);
-                    dialog.Body.Children.Add(DialogUi.Label("ПРАВИЛЬНОЕ НАПИСАНИЕ"));
+                    dialog.Body.Children.Add(DialogUi.Label("Правильное написание"));
                     var replacement = DialogUi.Input(parts[1]);
                     dialog.Body.Children.Add(replacement);
                     var cancel = DialogUi.SecondaryButton("Отмена");
@@ -1667,7 +1739,7 @@ public partial class MainWindow : Window
                     if (index >= 0) _dictionary[index] = $"{source.Text.Trim()} => {replacement.Text.Trim()}";
                     SaveData();
                     ShowDictionary();
-                }, compact: true, margin: new Thickness(0, 0, 6, 0)));
+                }, compact: true, margin: new Thickness(0, 0, 8, 0)));
             }
             actions.Children.Add(ActionButton("Удалить", () =>
             {
@@ -1683,11 +1755,8 @@ public partial class MainWindow : Window
             row.Children.Add(label);
             _dictionaryList.Children.Add(new Border
             {
-                Background = Brush("Surface"),
-                BorderBrush = Brush("Border"),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(12),
-                Padding = new Thickness(16, 11, 12, 11),
+                Style = (Style)FindResource("RowCard"),
+                Padding = new Thickness(16, 12, 12, 12),
                 Margin = new Thickness(0, 0, 0, 8),
                 Child = row
             });
@@ -1702,7 +1771,7 @@ public partial class MainWindow : Window
         AddStatCard(grid, "Всего слов", _sessions.Sum(session => CountWords(session.EditedText)).ToString("N0"), "из реальных расшифровок");
         AddStatCard(grid, "Длительность", FormatDuration(_sessions.Sum(session => session.DurationSeconds)), "сумма записей");
         panel.Children.Add(grid);
-        var activity = Card(); activity.Margin = new Thickness(0, 14, 0, 0); activity.Padding = new Thickness(18);
+        var activity = Card(); activity.Margin = new Thickness(0, 16, 0, 0); activity.Padding = new Thickness(20);
         var activityPanel = new StackPanel(); activityPanel.Children.Add(new TextBlock { Text = "Количество сессий по дням", FontSize = 14, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 13) });
         var since = DateTime.Today.AddDays(-6);
         var dailyCounts = _sessions.Where(session => session.CreatedAt.Date >= since)
@@ -1721,9 +1790,9 @@ public partial class MainWindow : Window
             foreach (var day in daily)
             {
                 var column = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(6, 0, 6, 4) };
-                column.Children.Add(new TextBlock { Text = day.Count.ToString(), FontSize = 10, Foreground = Brush("MutedInk"), HorizontalAlignment = HorizontalAlignment.Center });
+                column.Children.Add(new TextBlock { Text = day.Count.ToString(), FontSize = 11, Foreground = Brush("MutedInk"), HorizontalAlignment = HorizontalAlignment.Center, FontFamily = ResFont("MonoFont") });
                 column.Children.Add(new Border { Height = day.Count == 0 ? 4 : Math.Max(8, 64d * day.Count / max), Background = day.Count == 0 ? Brush("Border") : Brush("Accent"), CornerRadius = new CornerRadius(5), Margin = new Thickness(2, 5, 2, 5), VerticalAlignment = VerticalAlignment.Bottom });
-                column.Children.Add(new TextBlock { Text = day.Day.ToString("dd MMM"), FontSize = 9, Foreground = Brush("MutedInk"), HorizontalAlignment = HorizontalAlignment.Center });
+                column.Children.Add(new TextBlock { Text = day.Day.ToString("dd MMM"), FontSize = 11, Foreground = Brush("MutedInk"), HorizontalAlignment = HorizontalAlignment.Center });
                 chart.Children.Add(column);
             }
             activityPanel.Children.Add(chart);
@@ -1755,15 +1824,15 @@ public partial class MainWindow : Window
             var target = uiLanguagePicker.SelectedIndex == 1 ? "en" : "ru";
             if (target != _language) Dispatcher.BeginInvoke(() => SwitchUiLanguage(target));
         };
-        panel.Children.Add(SettingsGroup("ЗАПУСК И ОКНО",
+        panel.Children.Add(SettingsGroup("Запуск и окно",
             ("Запуск вместе с Windows", "Автоматически запускать VoiceDesk в трее при входе в систему для текущей учётной записи.", ActionButton(IsStartupEnabled() ? "Отключить" : "Включить", ToggleStartup, margin: new Thickness(0))),
             ("Трей и фоновая работа", "Кнопка закрытия скрывает окно в трей, кнопка сворачивания оставляет приложение на панели задач. Значок в трее остаётся доступен.", ActionButton("Меню трея", ShowTrayMenuFromSettings, margin: new Thickness(0))),
             ("Внешний вид", "Переключить светлую или тёмную тему оформления.", ActionButton("Сменить тему", ToggleTheme, margin: new Thickness(0)))));
 
-        panel.Children.Add(SettingsGroup("ЯЗЫК",
+        panel.Children.Add(SettingsGroup("Язык",
             ("Язык интерфейса", "Язык меню, страниц и диалогов приложения.", uiLanguagePicker)));
 
-        panel.Children.Add(SettingsGroup("ПЛАВАЮЩАЯ ПАНЕЛЬ",
+        panel.Children.Add(SettingsGroup("Плавающая панель",
             ("Поверх других окон", "Показывать плавающую панель поверх остальных окон.", SwitchToggle(_floatingTopmost, () =>
             {
                 _floatingTopmost = !_floatingTopmost;
@@ -1771,13 +1840,13 @@ public partial class MainWindow : Window
                 SaveSettings();
             }))));
 
-        panel.Children.Add(SettingsGroup("РАСШИФРОВКА",
+        panel.Children.Add(SettingsGroup("Расшифровка",
             ("Вставка в активное окно", "Вставлять готовый текст, только если целевое приложение осталось активным.", SwitchToggle(_autoInsert, () => { _autoInsert = !_autoInsert; SaveSettings(); })),
             ("Чистый текст", "Убирать слова-паразиты из итоговой расшифровки.", SwitchToggle(_removeFillers, () => { _removeFillers = !_removeFillers; SaveSettings(); })),
             ("Пунктуация", "Нормализовать пробелы перед знаками препинания.", SwitchToggle(_normalizePunctuation, () => { _normalizePunctuation = !_normalizePunctuation; SaveSettings(); })),
             ("Автовоспроизведение записи", "Начинать прослушивание после расшифровки в голосовой студии.", SwitchToggle(_autoPlayLatest, () => { _autoPlayLatest = !_autoPlayLatest; SaveSettings(); }))));
 
-        panel.Children.Add(SettingsGroup("ГОРЯЧИЕ КЛАВИШИ",
+        panel.Children.Add(SettingsGroup("Горячие клавиши",
             ("Клавиша записи/паузы", Loc.T("Горячая клавиша для начала диктовки или паузы."), (FrameworkElement)HotkeySettingRow(_settings.HotkeyRecordModifiers, _settings.HotkeyRecordKey, () => EditHotkey("Запись/пауза", () => _settings.HotkeyRecordModifiers, v => _settings.HotkeyRecordModifiers = v, () => _settings.HotkeyRecordKey, v => _settings.HotkeyRecordKey = v))),
             ("Клавиша завершения", Loc.T("Горячая клавиша для завершения записи и сохранения. Используется вторая комбинация, если первая занята."), (FrameworkElement)HotkeySettingRow(_settings.FinishHotkeyModifiers, _settings.FinishHotkeyKey, () => EditHotkey("Завершение", () => _settings.FinishHotkeyModifiers, v => _settings.FinishHotkeyModifiers = v, () => _settings.FinishHotkeyKey, v => _settings.FinishHotkeyKey = v))),
             ("Альтернативная клавиша завершения", Loc.T("Альтернативная горячая клавиша для завершения записи."), (FrameworkElement)HotkeySettingRow(_settings.FinishHotkeyAltModifiers, _settings.FinishHotkeyKey, () => EditHotkey("Завершение (альтернатива)", () => _settings.FinishHotkeyAltModifiers, v => _settings.FinishHotkeyAltModifiers = v, () => _settings.FinishHotkeyKey, v => _settings.FinishHotkeyKey = v))),
@@ -1803,13 +1872,13 @@ public partial class MainWindow : Window
             SaveSettings();
             ShowSettings();
         };
-        panel.Children.Add(SettingsGroup("РАСПОЗНАВАНИЕ",
+        panel.Children.Add(SettingsGroup("Распознавание",
             ("Язык речи", "Язык локальной модели распознавания.", speechLanguage),
             ("Активная модель", _activeSpeech.EngineName + "\n" + _activeSpeech.ModelDirectory + (_activeSpeech.FallbackReason is { } reason ? "\n" + reason : ""), ActionButton("Выбрать папку", SelectSpeechModel, margin: new Thickness(0))),
             ("Проверка модели", _activeSpeech.IsLoaded ? "Модель загружена" : "Модель ещё не загружена", ActionButton("Проверить", CheckSpeechEngine, margin: new Thickness(0))),
             ("Стандартная модель", "Использовать автоматический выбор модели.", ActionButton("Сбросить", ResetSpeechModel, margin: new Thickness(0)))));
 
-        panel.Children.Add(SettingsGroup("ДАННЫЕ",
+        panel.Children.Add(SettingsGroup("Данные",
             ("Локальные данные", _dataDirectory, ActionButton("Открыть папку", OpenDataFolder, margin: new Thickness(0))),
             ("Автосохранение", "Сессии, аудио и словарь сохраняются в профиле пользователя автоматически.", ActionButton("Открыть папку", OpenDataFolder, margin: new Thickness(0))),
             ("Резервная копия", "Экспорт и восстановление сессий, аудио, словаря и настроек.", BackupButtons())));
@@ -2043,7 +2112,7 @@ public partial class MainWindow : Window
     private void ShowAbout()
     {
         var panel = new StackPanel();
-        panel.Children.Add(EmptyState("VoiceDesk Studio 1.2", "Рабочее пространство голосовой диктовки для Windows: локальное хранение, улучшенное офлайн-распознавание и настраиваемые горячие клавиши."));
+        panel.Children.Add(EmptyState("VoiceDesk Studio 1.3", "Рабочее пространство голосовой диктовки для Windows: локальное хранение, офлайн-распознавание и горячая клавиша Ctrl + Shift + Space."));
         panel.Children.Add(SettingRow("Приватность", "Аудио обрабатывается локальной моделью sherpa-onnx; файлы остаются в LocalAppData и не отправляются в облако.", "Открыть папку данных", OpenDataFolder));
         panel.Children.Add(SettingRow("Речевая модель", SpeechAppDescription(), "Проверить", CheckSpeechEngine));
         panel.Children.Add(SettingRow("Горячие клавиши", "Ctrl + Shift + Space — запись или пауза, Ctrl + Shift + Enter — завершить и сохранить.", "Проверить", CheckHotkeys));
@@ -2201,7 +2270,7 @@ public partial class MainWindow : Window
         _lastRecordedWindow = IntPtr.Zero;
         UpdateStudioState();
         _floatingWindow?.SetTranscript(Loc.T(_currentTranscript));
-        if (copy && hasText) FloatingStatus("✓  Текст скопирован");
+        if (copy && hasText) FloatingStatus("Текст скопирован");
         RefreshAfterTranscription();
     }
 
@@ -2448,10 +2517,20 @@ public partial class MainWindow : Window
 
     private void UpdateStudioState()
     {
-        if (_recordingState is not null) _recordingState.Text = Loc.T(!_isRecording ? "○  Готово к записи" : _isPaused ? "Ⅱ  Пауза" : "●  Идёт запись");
-        if (_recordingState is not null) _recordingState.Foreground = !_isRecording ? Brush("Ink") : _isPaused ? Brush("Warning") : Brush("Accent");
-        if (_recordButton is not null) _recordButton.Content = Loc.T(!_isRecording ? "●  Начать диктовку" : _isPaused ? "▶  Продолжить" : "Ⅱ  Пауза");
-        if (_stopButton is not null) _stopButton.Content = Loc.T("■  Завершить и сохранить");
+        if (_recordingState is not null)
+        {
+            _recordingState.Text = Loc.T(!_isRecording ? "Готово к записи" : _isPaused ? "Пауза" : "Идёт запись");
+            _recordingState.Foreground = !_isRecording ? Brush("Ink") : _isPaused ? Brush("Warning") : Brush("Accent");
+        }
+        if (_recordingStateIcon is not null)
+        {
+            _recordingStateIcon.Geometry = !_isRecording ? Icons.Circle : _isPaused ? Icons.Pause : Icons.CircleDot;
+            _recordingStateIcon.Foreground = !_isRecording ? Brush("MutedInk") : _isPaused ? Brush("Warning") : Brush("Accent");
+        }
+        var recordText = Loc.T(!_isRecording ? "Начать диктовку" : _isPaused ? "Продолжить" : "Пауза");
+        if (_recordButtonLabel is not null) _recordButtonLabel.Text = recordText;
+        if (_recordButtonIcon is not null) _recordButtonIcon.Geometry = !_isRecording ? Icons.Mic : _isPaused ? Icons.Play : Icons.Pause;
+        if (_recordButton is not null) AutomationProperties.SetName(_recordButton, recordText);
         if (_levelBar is not null && !_isRecording) _levelBar.Value = 0;
         if (_levelLabel is not null && !_isRecording) _levelLabel.Text = Loc.T("Ожидание сигнала");
         _floatingWindow?.SetState(_isRecording, _isPaused, _isTranscribing);
@@ -2473,10 +2552,15 @@ public partial class MainWindow : Window
     {
         try
         {
-            MicrophoneStatus.Text = WaveIn.DeviceCount > 0 ? $"●  {GetMicrophoneName()}" : Loc.T("○  Микрофон не найден");
+            MicrophoneStatus.Text = WaveIn.DeviceCount > 0 ? GetMicrophoneName() : Loc.T("Микрофон не найден");
             MicrophoneStatus.Foreground = WaveIn.DeviceCount > 0 ? Brush("MutedInk") : Brush("Error");
+            if (MicrophoneIcon is not null) MicrophoneIcon.Geometry = WaveIn.DeviceCount > 0 ? Icons.Mic : Icons.MicOff;
         }
-        catch { MicrophoneStatus.Text = Loc.T("○  Микрофон недоступен"); }
+        catch
+        {
+            MicrophoneStatus.Text = Loc.T("Микрофон недоступен");
+            if (MicrophoneIcon is not null) MicrophoneIcon.Geometry = Icons.MicOff;
+        }
     }
 
     private static IReadOnlyList<string> GetMicrophoneNames()
@@ -2760,7 +2844,7 @@ public partial class MainWindow : Window
         {
             Minimum = 0,
             Maximum = Math.Max(1, session.DurationSeconds),
-            Margin = new Thickness(0, 4, 0, 12),
+            Margin = new Thickness(0, 4, 0, 16),
             IsMoveToPointEnabled = true
         };
         AutomationProperties.SetName(progress, "Позиция воспроизведения");
@@ -2771,6 +2855,7 @@ public partial class MainWindow : Window
         {
             Text = $"00:00 / {FormatDuration(session.DurationSeconds)}",
             FontSize = 12,
+            FontFamily = ResFont("MonoFont"),
             Foreground = Brush("MutedInk"),
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Right,
@@ -2779,7 +2864,7 @@ public partial class MainWindow : Window
         DockPanel.SetDock(clock, Dock.Right);
         controlRow.Children.Add(clock);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal };
-        var play = new Button { Content = Loc.T("Ⅱ  Пауза"), Style = (Style)FindResource("PrimaryButton"), MinWidth = 122 };
+        var play = new Button { Content = IconLabel(Icons.Pause, Loc.T("Пауза"), out var playLabel, out var playIcon), Style = (Style)FindResource("PrimaryButton"), MinWidth = 124 };
         var speed = new System.Windows.Controls.ComboBox
         {
             ItemsSource = new[] { "0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×" },
@@ -2798,11 +2883,11 @@ public partial class MainWindow : Window
         {
             content.Children.Add(new TextBlock
             {
-                Text = "ФРАГМЕНТЫ ЗАПИСИ",
-                FontSize = 11,
-                FontWeight = FontWeights.SemiBold,
+                Text = "Фрагменты записи",
+                FontSize = 12,
+                FontWeight = FontWeights.Medium,
                 Foreground = Brush("MutedInk"),
-                Margin = new Thickness(2, 16, 0, 7)
+                Margin = new Thickness(2, 16, 0, 8)
             });
             var segmentList = new StackPanel { Margin = new Thickness(4, 2, 4, 4) };
             foreach (var segment in session.Segments)
@@ -2823,7 +2908,8 @@ public partial class MainWindow : Window
                     if (!ReferenceEquals(_audioPlayer, player)) return;
                     player.Position = TimeSpan.FromSeconds(Math.Min(Math.Max(0, segment.StartSeconds), Math.Max(0, session.DurationSeconds)));
                     player.Play();
-                    play.Content = Loc.T("Ⅱ  Пауза");
+                    playLabel.Text = Loc.T("Пауза");
+                    playIcon.Geometry = Icons.Pause;
                 };
                 segmentButtons.Add(jump);
                 segmentList.Children.Add(jump);
@@ -2857,9 +2943,9 @@ public partial class MainWindow : Window
         play.Click += (_, _) =>
         {
             if (!ReferenceEquals(_audioPlayer, player)) return;
-            var pauseLabel = Loc.T("Ⅱ  Пауза");
-            if (player.CanPause && Equals(play.Content, pauseLabel)) { player.Pause(); play.Content = Loc.T("▶  Продолжить"); }
-            else { player.Play(); play.Content = pauseLabel; }
+            var pauseLabel = Loc.T("Пауза");
+            if (player.CanPause && playLabel.Text == pauseLabel) { player.Pause(); playLabel.Text = Loc.T("Продолжить"); playIcon.Geometry = Icons.Play; }
+            else { player.Play(); playLabel.Text = pauseLabel; playIcon.Geometry = Icons.Pause; }
         };
         speed.SelectionChanged += (_, _) =>
         {
@@ -3082,18 +3168,7 @@ public partial class MainWindow : Window
     private void ToggleTheme()
     {
         _darkTheme = !_darkTheme;
-        var colors = _darkTheme
-            ? new[] { Color.FromRgb(27, 31, 38), Color.FromRgb(35, 40, 48), Color.FromRgb(30, 35, 43), Color.FromRgb(238, 242, 247), Color.FromRgb(160, 171, 186), Color.FromRgb(82, 140, 255), Color.FromRgb(58, 66, 77), Color.FromRgb(42, 49, 60), Color.FromRgb(230, 156, 52), Color.FromRgb(240, 98, 98), Color.FromRgb(48, 56, 68), Color.FromRgb(36, 51, 78) }
-            : new[] { Color.FromRgb(243, 245, 248), Color.FromRgb(255, 255, 255), Color.FromRgb(248, 249, 251), Color.FromRgb(23, 35, 51), Color.FromRgb(113, 128, 150), Color.FromRgb(37, 99, 235), Color.FromRgb(228, 233, 240), Color.FromRgb(238, 242, 247), Color.FromRgb(217, 119, 6), Color.FromRgb(220, 38, 38), Color.FromRgb(238, 243, 250), Color.FromRgb(233, 240, 253) };
-        string[] keys = ["WindowBackground", "Surface", "SidebarBackground", "Ink", "MutedInk", "Accent", "Border", "SoftSurface", "Warning", "Error", "HoverSurface", "AccentSoft"];
-        for (var index = 0; index < keys.Length; index++)
-        {
-            // Palette brushes can be sealed by WPF once they have been used by a style,
-            // so replace the resource entries instead of mutating a possibly frozen brush.
-            var brush = new SolidColorBrush(colors[index]);
-            Application.Current.Resources[keys[index]] = brush;
-            Resources[keys[index]] = brush;
-        }
+        ThemeManager.Apply(_darkTheme);
         Background = Brush("WindowBackground"); Foreground = Brush("Ink");
         UpdateWindowChromeTheme();
         SaveSettings();
@@ -3104,10 +3179,16 @@ public partial class MainWindow : Window
     {
         if (SystemParameters.HighContrast) return;
         var light = !_darkTheme;
-        var caption = light ? Color.FromRgb(248, 249, 251) : Color.FromRgb(30, 35, 43);
-        var text = light ? Color.FromRgb(23, 35, 51) : Color.FromRgb(238, 242, 247);
+        var caption = light ? Color.FromRgb(0xED, 0xED, 0xE8) : Color.FromRgb(0x0A, 0x0A, 0x0B);
+        var text = light ? Color.FromRgb(0x15, 0x15, 0x17) : Color.FromRgb(0xED, 0xED, 0xEA);
         var handle = new WindowInteropHelper(this).Handle;
-        if (handle != IntPtr.Zero) SetNativeCaption(handle, caption, text);
+        if (handle != IntPtr.Zero)
+        {
+            SetNativeCaption(handle, caption, text);
+            // DWMWA_WINDOW_CORNER_PREFERENCE: round corners on Windows 11, square when maximized/fullscreen.
+            var preference = WindowState == WindowState.Maximized || _isFullScreen ? 1 : 2;
+            DwmSetWindowAttribute(handle, 33, ref preference, sizeof(int));
+        }
     }
 
     [DllImport("dwmapi.dll", EntryPoint = "DwmSetWindowAttribute")]
@@ -3187,54 +3268,53 @@ public partial class MainWindow : Window
     private static Brush ResBrush(string key) => (Brush)Application.Current.FindResource(key);
     private static FontFamily ResFont(string key) => (FontFamily)Application.Current.FindResource(key);
 
-    private static Border Card() => new() { Background = ResBrush("Surface"), BorderBrush = ResBrush("Border"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(13), Padding = new Thickness(16) };
+    private static Border Card() => new() { Style = (Style)Application.Current.FindResource("Card") };
     private static ContentControl ContentGrid() => new() { Background = Brushes.Transparent };
     private static ScrollViewer ScrollContent(UIElement content) => new() { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
 
-    private static Border EmptyState(string heading, string description)
+    private static Border EmptyState(string heading, string description) => new()
     {
-        var panel = new StackPanel { MaxWidth = 440, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(16, 26, 16, 26) };
+        Style = (Style)Application.Current.FindResource("Card"),
+        Padding = new Thickness(20, 8, 20, 8),
+        Child = EmptyStatePanel(heading, description)
+    };
+
+    private static StackPanel EmptyStatePanel(string heading, string description)
+    {
+        var panel = new StackPanel { MaxWidth = 440, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(16, 20, 16, 20) };
         var badge = new Border
         {
-            Width = 42,
-            Height = 42,
-            CornerRadius = new CornerRadius(21),
+            Width = 44,
+            Height = 44,
+            CornerRadius = new CornerRadius(22),
             Background = ResBrush("SoftSurface"),
             HorizontalAlignment = HorizontalAlignment.Center,
             Margin = new Thickness(0, 0, 0, 12),
-            Child = new TextBlock
+            Child = new Icon
             {
-                Text = "\uE81C",
-                FontFamily = ResFont("IconFont"),
-                FontSize = 16,
-                Foreground = ResBrush("Accent"),
+                Geometry = Icons.FileText,
+                Width = 18,
+                Height = 18,
+                Foreground = ResBrush("MutedInk"),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             }
         };
         panel.Children.Add(badge);
-        panel.Children.Add(new TextBlock { Text = Loc.T(heading), FontSize = 14, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center });
-        panel.Children.Add(new TextBlock { Text = Loc.T(description), FontSize = 12, LineHeight = 18, Foreground = ResBrush("MutedInk"), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 5, 0, 0) });
-        return new Border
-        {
-            Background = ResBrush("Surface"),
-            BorderBrush = ResBrush("Border"),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(13),
-            Padding = new Thickness(20, 8, 20, 8),
-            Child = panel
-        };
+        panel.Children.Add(new TextBlock { Text = Loc.T(heading), FontSize = 15, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center });
+        panel.Children.Add(new TextBlock { Text = Loc.T(description), FontSize = 12.5, LineHeight = 19, Foreground = ResBrush("MutedInk"), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 6, 0, 0) });
+        return panel;
     }
 
     private void AddStatCard(Panel parent, string title, string value, string detail, bool last = false)
     {
         var card = Card();
-        card.Margin = new Thickness(0, 0, last ? 0 : 12, 0);
-        card.Padding = new Thickness(18, 15, 18, 15);
+        card.Margin = new Thickness(0, 0, last ? 0 : 16, 0);
+        card.Padding = new Thickness(20, 16, 20, 16);
         var stack = new StackPanel();
-        stack.Children.Add(new TextBlock { Text = title, FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = ResBrush("MutedInk") });
-        stack.Children.Add(new TextBlock { Text = value, FontSize = 25, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 2) });
-        stack.Children.Add(new TextBlock { Text = detail, FontSize = 10.5, Foreground = ResBrush("MutedInk"), TextTrimming = TextTrimming.CharacterEllipsis });
+        stack.Children.Add(new TextBlock { Text = title, FontSize = 12, FontWeight = FontWeights.Medium, Foreground = ResBrush("MutedInk") });
+        stack.Children.Add(new TextBlock { Text = value, FontSize = 26, FontWeight = FontWeights.SemiBold, FontFamily = ResFont("MonoFont"), Margin = new Thickness(0, 8, 0, 4) });
+        stack.Children.Add(new TextBlock { Text = detail, FontSize = 11, Foreground = ResBrush("MutedInk"), TextTrimming = TextTrimming.CharacterEllipsis });
         card.Child = stack;
         parent.Children.Add(card);
     }
@@ -3254,24 +3334,46 @@ public partial class MainWindow : Window
         return button;
     }
 
-    private void AddQuickAction(Panel panel, string title, string detail, Action action)
+    private static StackPanel IconLabel(Geometry geometry, string text, out TextBlock label, out Icon icon, double size = 15)
+    {
+        icon = new Icon { Geometry = geometry, Width = size, Height = size, Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center, StrokeThickness = 1.8 };
+        label = new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center };
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        row.Children.Add(icon);
+        row.Children.Add(label);
+        return row;
+    }
+
+    private Button IconActionButton(Geometry geometry, string label, Action action, bool primary = false, Thickness? margin = null, bool compact = false, bool stretch = false)
+    {
+        var button = ActionButton("", action, primary, margin, compact, stretch);
+        button.Content = IconLabel(geometry, label, out _, out _);
+        AutomationProperties.SetName(button, label);
+        return button;
+    }
+
+    private void AddQuickAction(Panel panel, Geometry iconGeometry, string title, string detail, Action action)
     {
         var button = new Button
         {
             Style = (Style)FindResource("NavButton"),
-            Margin = new Thickness(0, 1, 0, 1),
+            Margin = new Thickness(0, 0, 0, 2),
             Padding = new Thickness(10, 8, 10, 8),
             HorizontalContentAlignment = HorizontalAlignment.Stretch
         };
         var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var icon = new Icon { Geometry = iconGeometry, Width = 16, Height = 16, Foreground = ResBrush("MutedInk"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
+        grid.Children.Add(icon);
         var stack = new StackPanel();
-        stack.Children.Add(new TextBlock { Text = title, FontSize = 12.5, FontWeight = FontWeights.Medium });
-        stack.Children.Add(new TextBlock { Text = detail, FontSize = 10.5, Foreground = ResBrush("MutedInk"), Margin = new Thickness(0, 2, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis });
+        stack.Children.Add(new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeights.Medium });
+        stack.Children.Add(new TextBlock { Text = detail, FontSize = 11, Foreground = ResBrush("MutedInk"), Margin = new Thickness(0, 2, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis });
+        Grid.SetColumn(stack, 1);
         grid.Children.Add(stack);
-        var chevron = new TextBlock { Text = "\uE76C", FontFamily = ResFont("IconFont"), FontSize = 9, Foreground = ResBrush("MutedInk"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 2, 0) };
-        Grid.SetColumn(chevron, 1);
+        var chevron = new Icon { Geometry = Icons.ChevronRight, Width = 14, Height = 14, Foreground = ResBrush("MutedInk"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 2, 0) };
+        Grid.SetColumn(chevron, 2);
         grid.Children.Add(chevron);
         button.Content = grid;
         AutomationProperties.SetName(button, title);
@@ -3307,15 +3409,15 @@ public partial class MainWindow : Window
 
     private StackPanel SettingsGroup(string heading, params (string Title, string Detail, FrameworkElement Trailing)[] rows)
     {
-        var group = new StackPanel { Margin = new Thickness(0, 0, 0, 20) };
-        group.Children.Add(new TextBlock { Text = heading, FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = ResBrush("MutedInk"), Margin = new Thickness(2, 0, 0, 8) });
+        var group = new StackPanel { Margin = new Thickness(0, 0, 0, 24) };
+        group.Children.Add(new TextBlock { Text = heading, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = ResBrush("MutedInk"), Margin = new Thickness(2, 0, 0, 8) });
         var card = Card();
         card.Padding = new Thickness(0);
         var inner = new StackPanel();
         for (var index = 0; index < rows.Length; index++)
         {
             var row = rows[index];
-            var cell = new Border { Padding = new Thickness(18, 14, 18, 14), Child = SettingRowContent(row.Title, row.Detail, row.Trailing) };
+            var cell = new Border { Padding = new Thickness(20, 16, 20, 16), Child = SettingRowContent(row.Title, row.Detail, row.Trailing) };
             if (index < rows.Length - 1)
             {
                 cell.BorderBrush = ResBrush("Border");
@@ -3380,15 +3482,15 @@ public partial class MainWindow : Window
             metaRow.Children.Add(new Border
             {
                 Background = hasAudio ? ResBrush("AccentSoft") : ResBrush("SoftSurface"),
-                CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(7, 2, 7, 2),
-                Margin = new Thickness(10, 0, 0, 0),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(8, 2, 8, 2),
+                Margin = new Thickness(12, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = new TextBlock
                 {
-                    Text = hasAudio ? Loc.T("♪  аудио") : Loc.T("аудио не найдено"),
-                    FontSize = 10,
-                    FontWeight = FontWeights.SemiBold,
+                    Text = hasAudio ? Loc.T("Аудио") : Loc.T("аудио не найдено"),
+                    FontSize = 10.5,
+                    FontWeight = FontWeights.Medium,
                     Foreground = hasAudio ? ResBrush("Accent") : ResBrush("MutedInk")
                 }
             });
@@ -3413,75 +3515,80 @@ public partial class MainWindow : Window
     {
         var body = SessionSummary(session);
 
-        // Styled checkbox for selection
-        var selectCheck = new CheckBox
+        // Styled checkbox for selection (history only)
+        CheckBox? selectCheck = null;
+        if (includeActions)
         {
-            IsChecked = _selectedSessionIds.Contains(session.Id),
-            Margin = new Thickness(8, 0, 0, 0),
-            VerticalAlignment = VerticalAlignment.Center,
-            Style = (Style)Application.Current.FindResource("SelectionCheck"),
-        };
-        void ToggleSelection()
-        {
-            if (selectCheck.IsChecked == true) _selectedSessionIds.Add(session.Id);
-            else _selectedSessionIds.Remove(session.Id);
-            UpdateBulkBar(bulkBar, selectAll, selectNone, deleteSelected);
+            selectCheck = new CheckBox
+            {
+                IsChecked = _selectedSessionIds.Contains(session.Id),
+                Margin = new Thickness(12, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Style = (Style)Application.Current.FindResource("SelectionCheck"),
+            };
+            void ToggleSelection()
+            {
+                if (selectCheck.IsChecked == true) _selectedSessionIds.Add(session.Id);
+                else _selectedSessionIds.Remove(session.Id);
+                UpdateBulkBar(bulkBar, selectAll, selectNone, deleteSelected);
+            }
+            selectCheck.Click += (_, _) => ToggleSelection();
         }
-        selectCheck.Click += (_, _) => ToggleSelection();
 
         var bodyPanel = new StackPanel { Orientation = Orientation.Vertical };
         bodyPanel.Children.Add(body);
+        FrameworkElement rowContent = bodyPanel;
+        if (selectCheck is not null)
+        {
+            var line = new Grid();
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            line.Children.Add(bodyPanel);
+            Grid.SetColumn(selectCheck, 1);
+            line.Children.Add(selectCheck);
+            rowContent = line;
+        }
 
-        // Main row
         var rowHost = new Border
         {
-            Background = ResBrush("Surface"),
-            BorderBrush = ResBrush("Border"),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(12),
-            Padding = new Thickness(16, 13, 16, includeActions ? 8 : 13),
-            Margin = new Thickness(0, 0, 0, 10),
+            Style = (Style)Application.Current.FindResource("RowCard"),
+            Padding = includeActions ? new Thickness(16, 16, 16, 8) : new Thickness(12, 12, 12, 12),
+            Margin = new Thickness(0, 0, 0, includeActions ? 12 : 8),
             Cursor = Cursors.Hand,
-            Child = bodyPanel,
+            Child = rowContent,
         };
 
-        // Hover effect
-        rowHost.MouseEnter += (_, _) =>
-        {
-            rowHost.Background = ResBrush("HoverSurface");
-            rowHost.BorderBrush = ResBrush("Accent");
-        };
-        rowHost.MouseLeave += (_, _) =>
-        {
-            rowHost.Background = ResBrush("Surface");
-            rowHost.BorderBrush = ResBrush("Border");
-        };
-
-        // Click on row toggles selection (unless clicking a button)
+        // Click on row opens the note or toggles selection (unless clicking a button)
         rowHost.PreviewMouseLeftButtonDown += (_, args) =>
         {
             if (IsInteractiveSource(args.OriginalSource)) return;
+            if (!includeActions || selectCheck is null)
+            {
+                OpenSessionInEditor(session);
+                args.Handled = true;
+                return;
+            }
             selectCheck.IsChecked = selectCheck.IsChecked != true;
-            ToggleSelection();
+            selectCheck.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             args.Handled = true;
         };
 
         if (includeActions)
         {
             var actions = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
-            var open = ActionButton("Открыть", () => OpenSessionInEditor(session), compact: true, margin: new Thickness(0, 0, 6, 6));
+            var open = ActionButton("Открыть", () => OpenSessionInEditor(session), compact: true, margin: new Thickness(0, 0, 8, 8));
             open.ToolTip = "Открыть текст сессии в редакторе";
             actions.Children.Add(open);
             if (!string.IsNullOrEmpty(session.AudioPath) && File.Exists(session.AudioPath))
             {
-                actions.Children.Add(ActionButton("▶  Аудио", () => PlayAudio(session), compact: true, margin: new Thickness(0, 0, 6, 6)));
-                actions.Children.Add(ActionButton("Распознать заново", () => RetranscribeSession(session), compact: true, margin: new Thickness(0, 0, 6, 6)));
+                actions.Children.Add(IconActionButton(Icons.Play, "Прослушать", () => PlayAudio(session), compact: true, margin: new Thickness(0, 0, 8, 8)));
+                actions.Children.Add(ActionButton("Распознать заново", () => RetranscribeSession(session), compact: true, margin: new Thickness(0, 0, 8, 8)));
             }
             else if (session.AudioPath is not null)
             {
-                actions.Children.Add(ActionButton("Убрать ссылку на WAV", () => RemoveSessionAudio(session), compact: true, margin: new Thickness(0, 0, 6, 6)));
+                actions.Children.Add(ActionButton("Убрать ссылку на WAV", () => RemoveSessionAudio(session), compact: true, margin: new Thickness(0, 0, 8, 8)));
             }
-            actions.Children.Add(ActionButton("Копировать", () => CopyToClipboard(session.EditedText), compact: true, margin: new Thickness(0, 0, 6, 6)));
+            actions.Children.Add(ActionButton("Копировать", () => CopyToClipboard(session.EditedText), compact: true, margin: new Thickness(0, 0, 8, 8)));
             var remove = ActionButton("Удалить", () =>
             {
                 if (!Dialogs.Confirm(this, "Удаление сессии", "Переместить сессию в корзину? Аудиофайл останется доступным для восстановления.", "В корзину", "Отмена")) return;
@@ -3490,26 +3597,13 @@ public partial class MainWindow : Window
                 SaveData();
                 if (_currentPage == "История диктовок") ShowHistory();
                 else RefreshAfterTranscription();
-            }, compact: true, margin: new Thickness(0, 0, 6, 6));
+            }, compact: true, margin: new Thickness(0, 0, 8, 8));
             remove.Style = (Style)FindResource("SmallDangerButton");
             actions.Children.Add(remove);
             bodyPanel.Children.Add(actions);
         }
 
-        // Checkbox on the right side of row
-        var rowContainer = new Grid
-        {
-            ColumnDefinitions =
-            {
-                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-                new ColumnDefinition { Width = GridLength.Auto },
-            },
-        };
-        rowContainer.Children.Add(rowHost);
-        Grid.SetColumn(selectCheck, 1);
-        rowContainer.Children.Add(selectCheck);
-
-        return rowContainer;
+        return rowHost;
     }
 
     private static Grid SearchField(string placeholder, out TextBox box)
@@ -3523,13 +3617,13 @@ public partial class MainWindow : Window
         };
         box = field;
         AutomationProperties.SetName(field, placeholder);
-        var icon = new TextBlock
+        var icon = new Icon
         {
-            Text = "\uE721",
-            FontFamily = ResFont("IconFont"),
-            FontSize = 13,
+            Geometry = Icons.Search,
+            Width = 15,
+            Height = 15,
             Foreground = ResBrush("MutedInk"),
-            Margin = new Thickness(13, 0, 0, 0),
+            Margin = new Thickness(14, 0, 0, 0),
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Left,
             IsHitTestVisible = false
@@ -3581,16 +3675,20 @@ public partial class MainWindow : Window
         _dashCenter = null;
         _dashHero = null;
         _dashRight = null;
+        _dashRecent = null;
         _dashWide = null;
         _statsGrid = null;
         _liveTranscript = null;
         _recordingState = null;
+        _recordingStateIcon = null;
         _recordingClock = null;
         _levelLabel = null;
         _levelBar = null;
         _recordingWaveform = null;
         _recordButton = null;
         _stopButton = null;
+        _recordButtonIcon = null;
+        _recordButtonLabel = null;
         _editor = null;
         _dictionaryList = null;
     }
@@ -3616,7 +3714,7 @@ public partial class MainWindow : Window
         _navButtons.Clear();
         foreach (var button in FindLogicalChildren<Button>(SidebarBorder).Where(candidate => candidate.Tag is string))
         {
-            if (button.Content is StackPanel panel && panel.Children.Count >= 2 && panel.Children[0] is TextBlock icon && panel.Children[1] is TextBlock label)
+            if (button.Content is StackPanel panel && panel.Children.Count >= 2 && panel.Children[0] is Icon icon && panel.Children[1] is TextBlock label)
                 _navButtons.Add((button, icon, label));
         }
     }
@@ -3626,14 +3724,12 @@ public partial class MainWindow : Window
     private void ApplySidebarTier(int tier)
     {
         var rail = tier == 2;
-        SidebarColumn.Width = new GridLength(tier == 0 ? 248 : tier == 1 ? 214 : 64);
-        SidebarInner.Margin = tier == 0 ? new Thickness(16, 24, 14, 16) : rail ? new Thickness(8, 22, 8, 14) : new Thickness(11, 24, 9, 16);
+        SidebarColumn.Width = new GridLength(tier == 0 ? 264 : tier == 1 ? 226 : 80);
+        SidebarInner.Margin = tier == 0 ? new Thickness(16, 18, 16, 16) : rail ? new Thickness(10, 16, 10, 14) : new Thickness(13, 18, 13, 16);
         SidebarBrandText.Visibility = rail ? Visibility.Collapsed : Visibility.Visible;
         SidebarBrand.HorizontalAlignment = rail ? HorizontalAlignment.Center : HorizontalAlignment.Left;
         SidebarBrand.Margin = rail ? new Thickness(0, 0, 0, 18) : new Thickness(6, 0, 0, 22);
         SidebarLogo.Margin = rail ? new Thickness(0) : new Thickness(0, 0, 11, 0);
-        SidebarWorkspaceLabel.Visibility = rail ? Visibility.Collapsed : Visibility.Visible;
-        SidebarInfoCard.Visibility = tier == 0 ? Visibility.Visible : Visibility.Collapsed;
         SidebarVersionLabel.Visibility = tier == 0 ? Visibility.Visible : Visibility.Collapsed;
         foreach (var (button, icon, label) in _navButtons)
         {
@@ -3642,15 +3738,16 @@ public partial class MainWindow : Window
             button.Padding = rail ? new Thickness(0, 8, 0, 8) : new Thickness(12, 8, 12, 8);
             if (rail)
             {
-                icon.Width = double.NaN;
+                icon.Margin = new Thickness(0);
                 button.ToolTip = Loc.PageTitle((string)button.Tag);
             }
             else
             {
-                icon.ClearValue(FrameworkElement.WidthProperty);
+                icon.Margin = new Thickness(0, 0, 10, 0);
                 button.ToolTip = null;
             }
         }
+        UpdateNavIndicator(false);
     }
 
     private void ApplyResponsiveLayout()
@@ -3671,22 +3768,22 @@ public partial class MainWindow : Window
 
             var pageMargin = tier switch
             {
-                2 => new Thickness(20, 18, 20, 20),
-                1 => new Thickness(26, 22, 26, 24),
-                _ => new Thickness(32, 24, 36, 28)
+                2 => new Thickness(20, 10, 20, 20),
+                1 => new Thickness(28, 12, 28, 22),
+                _ => new Thickness(30, 10, 34, 26)
             };
             if (PageArea.Margin != pageMargin) PageArea.Margin = pageMargin;
             var contentWidth = Math.Max(280, windowWidth - SidebarColumn.Width.Value - pageMargin.Left - pageMargin.Right);
-            var contentHeight = Math.Max(200, windowHeight - pageMargin.Top - pageMargin.Bottom);
+            var contentHeight = Math.Max(200, windowHeight - TitleBarRow.Height.Value - pageMargin.Top - pageMargin.Bottom);
 
             var tightHeader = contentWidth < 640;
             var pillVisibility = contentWidth < 760 ? Visibility.Collapsed : Visibility.Visible;
             if (MicrophonePill.Visibility != pillVisibility) MicrophonePill.Visibility = pillVisibility;
             var maxPillWidth = contentWidth < 900 ? 170 : 260;
             if (!MicrophoneStatus.MaxWidth.Equals(maxPillWidth)) MicrophoneStatus.MaxWidth = maxPillWidth;
-            var newDictation = Loc.T(tightHeader ? "＋  Диктовка" : "＋  Новая диктовка");
-            if (!Equals(NewDictationButton.Content, newDictation)) NewDictationButton.Content = newDictation;
-            NewDictationButton.Padding = tightHeader ? new Thickness(11, 8, 11, 8) : new Thickness(16, 8, 16, 8);
+            var newDictation = Loc.T(tightHeader ? "Диктовка" : "Новая диктовка");
+            if (!Equals(NewDictationLabel.Text, newDictation)) NewDictationLabel.Text = newDictation;
+            NewDictationButton.Padding = tightHeader ? new Thickness(12, 8, 12, 8) : new Thickness(16, 8, 16, 8);
             var titleSize = contentWidth < 620 ? 23 : 28;
             if (!PageTitle.FontSize.Equals(titleSize)) PageTitle.FontSize = titleSize;
             PageHeader.Margin = new Thickness(0, 0, 0, contentWidth < 620 ? 14 : 20);
@@ -3701,23 +3798,24 @@ public partial class MainWindow : Window
 
             if (_statGrid is not null)
             {
-                var columns = contentWidth >= 980 ? 4 : 2;
+                var columns = contentWidth >= 900 ? 4 : 2;
                 if (_statGrid.Columns != columns) _statGrid.Columns = columns;
                 for (var index = 0; index < _statCards.Count; index++)
                 {
-                    var right = index % columns == columns - 1 ? 0 : 12;
-                    var margin = new Thickness(0, 0, right, columns < 4 ? 12 : 0);
+                    var right = index % columns == columns - 1 ? 0 : 16;
+                    var margin = new Thickness(0, 0, right, columns < 4 ? 16 : 0);
                     if (_statCards[index].Margin != margin) _statCards[index].Margin = margin;
                 }
-                _statGrid.Margin = new Thickness(0, 0, 0, columns < 4 ? 6 : 18);
+                _statGrid.Margin = new Thickness(0, 0, 0, columns < 4 ? 4 : 16);
             }
 
-            if (_dashCenter is Grid centerGrid && _dashHero is UIElement heroEl && _dashRight is UIElement rightEl)
+            if (_dashCenter is Grid centerGrid && _dashHero is UIElement heroEl && _dashRight is UIElement rightEl && _dashRecent is UIElement recentEl)
             {
-                var wide = contentWidth >= 880;
+                var wide = contentWidth >= 900;
                 if (_dashWide != wide)
                 {
                     _dashWide = wide;
+                    centerGrid.Children.Clear();
                     centerGrid.ColumnDefinitions.Clear();
                     centerGrid.RowDefinitions.Clear();
                     if (wide)
@@ -3725,24 +3823,29 @@ public partial class MainWindow : Window
                         centerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.45, GridUnitType.Star) });
                         centerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.9, GridUnitType.Star) });
                         centerGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-                        Grid.SetColumn(heroEl, 0);
-                        Grid.SetRow(heroEl, 0);
-                        Grid.SetColumn(rightEl, 1);
-                        Grid.SetRow(rightEl, 0);
+                        centerGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                        Grid.SetColumn(heroEl, 0); Grid.SetRow(heroEl, 0); Grid.SetRowSpan(heroEl, 1);
+                        Grid.SetColumn(recentEl, 0); Grid.SetRow(recentEl, 1); Grid.SetRowSpan(recentEl, 1);
+                        Grid.SetColumn(rightEl, 1); Grid.SetRow(rightEl, 0); Grid.SetRowSpan(rightEl, 2);
                     }
                     else
                     {
                         centerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                         centerGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                         centerGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-                        Grid.SetColumn(heroEl, 0);
-                        Grid.SetRow(heroEl, 0);
-                        Grid.SetColumn(rightEl, 0);
-                        Grid.SetRow(rightEl, 1);
+                        centerGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                        Grid.SetColumn(heroEl, 0); Grid.SetRow(heroEl, 0); Grid.SetRowSpan(heroEl, 1);
+                        Grid.SetColumn(rightEl, 0); Grid.SetRow(rightEl, 1); Grid.SetRowSpan(rightEl, 1);
+                        Grid.SetColumn(recentEl, 0); Grid.SetRow(recentEl, 2); Grid.SetRowSpan(recentEl, 1);
                     }
+                    centerGrid.Children.Add(heroEl);
+                    centerGrid.Children.Add(recentEl);
+                    centerGrid.Children.Add(rightEl);
                 }
                 if (_dashHero is Border heroBorder)
-                    heroBorder.Margin = wide ? new Thickness(0, 0, 14, 0) : new Thickness(0, 0, 0, 14);
+                    heroBorder.Margin = wide ? new Thickness(0, 0, 16, 16) : new Thickness(0, 0, 0, 16);
+                if (_dashRight is Border rightBorder)
+                    rightBorder.Margin = wide ? new Thickness(0) : new Thickness(0, 0, 0, 16);
             }
 
             if (_statsGrid is not null)
@@ -3781,19 +3884,15 @@ public partial class MainWindow : Window
                     {
                         foreach (var cardChild in cardStack.Children)
                         {
-                            if (cardChild is StackPanel inputRow && inputRow.Children.Count >= 2)
+                            if (cardChild is Grid inputRow && inputRow.Children.Count >= 2 && inputRow.Children[0] is TextBox input && inputRow.Children[1] is Button addBtn)
                             {
-                                var input = inputRow.Children[0] as TextBox;
-                                var addBtn = inputRow.Children[1] as Button;
-                                if (input is not null)
-                                {
-                                    input.HorizontalAlignment = HorizontalAlignment.Stretch;
-                                }
-                                if (addBtn is not null)
-                                {
-                                    addBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
-                                    addBtn.Margin = new Thickness(0, 8, 0, 0);
-                                }
+                                var stacked = contentWidth < 560;
+                                Grid.SetColumn(input, 0); Grid.SetRow(input, 0);
+                                Grid.SetColumnSpan(input, stacked ? 2 : 1);
+                                Grid.SetColumn(addBtn, stacked ? 0 : 1); Grid.SetRow(addBtn, stacked ? 1 : 0);
+                                Grid.SetColumnSpan(addBtn, stacked ? 2 : 1);
+                                addBtn.Margin = stacked ? new Thickness(0, 8, 0, 0) : new Thickness(8, 0, 0, 0);
+                                addBtn.HorizontalAlignment = stacked ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
                             }
                         }
                     }

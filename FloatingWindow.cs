@@ -4,9 +4,8 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Effects;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
-using System.Windows.Shell;
 using Button = System.Windows.Controls.Button;
 using TextBox = System.Windows.Controls.TextBox;
 using Color = System.Windows.Media.Color;
@@ -24,11 +23,16 @@ internal sealed class FloatingWindow : Window
     private readonly Func<string> _transcript;
     private readonly Action _insert;
     private readonly TextBlock _status;
+    private readonly Icon _statusIcon;
     private readonly TextBlock _hint;
     private readonly TextBox _preview;
     private readonly Border _previewHost;
     private readonly Button _pauseButton;
     private readonly Button _expandButton;
+    private TextBlock? _pauseLabel;
+    private Icon? _pauseIcon;
+    private TextBlock? _expandLabel;
+    private Icon? _expandIcon;
     private bool _isActive;
     private bool _expanded;
     private bool _lastRecording;
@@ -46,22 +50,14 @@ internal sealed class FloatingWindow : Window
         _openMain = openMain;
         _transcript = transcript;
         Title = "VoiceDesk Dictation";
-        Width = 320;
-        MinHeight = 200;
-        MaxHeight = 600;
+        Width = 340;
+        MinHeight = 224;
+        MaxHeight = 620;
         SizeToContent = SizeToContent.Height;
-        WindowStyle = WindowStyle.SingleBorderWindow;
-        AllowsTransparency = false;
-        SetResourceReference(BackgroundProperty, "Surface");
-        WindowChrome.SetWindowChrome(this, new WindowChrome
-        {
-            CaptionHeight = 0,
-            ResizeBorderThickness = new Thickness(0),
-            GlassFrameThickness = new Thickness(0),
-            CornerRadius = new CornerRadius(12),
-            UseAeroCaptionButtons = false
-        });
-        ResizeMode = ResizeMode.CanMinimize;
+        WindowStyle = WindowStyle.None;
+        AllowsTransparency = true;
+        Background = Brushes.Transparent;
+        ResizeMode = ResizeMode.NoResize;
         ShowInTaskbar = true;
         Icon = BitmapFrame.Create(new Uri("pack://application:,,,/Assets/voicedesk.ico"));
         Topmost = topmost;
@@ -81,11 +77,17 @@ internal sealed class FloatingWindow : Window
         UseLayoutRounding = true;
         SnapsToDevicePixels = true;
 
-        var shell = new Border { CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1) };
-        shell.SetResourceReference(Border.BackgroundProperty, "Surface");
-        shell.SetResourceReference(Border.BorderBrushProperty, "Border");
+        // Floating liquid-glass capsule (borderless, transparent around the rounded shell).
+        var shell = new GlassBorder
+        {
+            Variant = GlassVariant.Chrome,
+            CornerRadius = new CornerRadius(22),
+            BorderThickness = new Thickness(1),
+            Margin = new Thickness(18),
+            RenderTransformOrigin = new Point(0.5, 0.5)
+        };
 
-        var root = new StackPanel { Margin = new Thickness(12, 10, 12, 11) };
+        var root = new StackPanel { Margin = new Thickness(14, 10, 14, 12) };
 
         var header = new Grid { Background = Brushes.Transparent, Margin = new Thickness(0, 0, 0, 8) };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -99,24 +101,28 @@ internal sealed class FloatingWindow : Window
             savePlacement(Topmost, Left, Top);
         };
 
+        var statusRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 6, 0) };
+        _statusIcon = new Icon { Geometry = Icons.Circle, Width = 13, Height = 13, Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center };
+        _statusIcon.SetResourceReference(VoiceDeskStudio.Icon.ForegroundProperty, "MutedInk");
+        statusRow.Children.Add(_statusIcon);
         _status = new TextBlock
         {
-            Text = Loc.T("○  Готово к записи"),
+            Text = "Готово к записи",
             FontSize = 12,
-            FontWeight = FontWeights.SemiBold,
+            FontWeight = FontWeights.Medium,
             VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            Margin = new Thickness(0, 0, 6, 0)
+            TextTrimming = TextTrimming.CharacterEllipsis
         };
         _status.SetResourceReference(TextBlock.ForegroundProperty, "MutedInk");
-        header.Children.Add(_status);
+        statusRow.Children.Add(_status);
+        header.Children.Add(statusRow);
 
         var openButton = new Button
         {
             Content = "Открыть",
             Style = (Style)Application.Current.FindResource("CompactButton"),
             FontSize = 11,
-            Padding = new Thickness(7, 4, 7, 4),
+            Padding = new Thickness(8, 4, 8, 4),
             MinHeight = 26,
             Margin = new Thickness(0)
         };
@@ -127,11 +133,10 @@ internal sealed class FloatingWindow : Window
 
         var minimizeButton = new Button
         {
-            Content = "−",
+            Content = new Icon { Geometry = Icons.Minus, Width = 13, Height = 13 },
             Style = (Style)Application.Current.FindResource("CompactButton"),
             Width = 26,
             Height = 26,
-            FontSize = 15,
             Padding = new Thickness(0),
             Margin = new Thickness(3, 0, 0, 0),
             ToolTip = "Свернуть панель"
@@ -143,11 +148,10 @@ internal sealed class FloatingWindow : Window
 
         var closeButton = new Button
         {
-            Content = "\uE8BB",
+            Content = new Icon { Geometry = Icons.X, Width = 13, Height = 13 },
             Style = (Style)Application.Current.FindResource("WindowCloseButton"),
             Width = 26,
             Height = 26,
-            FontSize = 9,
             Padding = new Thickness(0),
             Margin = new Thickness(3, 0, 0, 0),
             VerticalAlignment = VerticalAlignment.Center,
@@ -159,7 +163,7 @@ internal sealed class FloatingWindow : Window
         header.Children.Add(closeButton);
         root.Children.Add(header);
 
-        _previewHost = new Border { Margin = new Thickness(0, 0, 0, 8), Visibility = Visibility.Collapsed, CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Padding = new Thickness(2) };
+        _previewHost = new Border { Margin = new Thickness(0, 0, 0, 8), Visibility = Visibility.Collapsed, CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1), Padding = new Thickness(2) };
         _previewHost.SetResourceReference(Border.BackgroundProperty, "SoftSurface");
         _previewHost.SetResourceReference(Border.BorderBrushProperty, "Border");
         _preview = new TextBox
@@ -180,19 +184,19 @@ internal sealed class FloatingWindow : Window
         root.Children.Add(_previewHost);
 
         var compact = new UniformGrid { Columns = 3, Margin = new Thickness(0, 0, 0, 5) };
-        compact.Children.Add(FloatingButton("●  Запись", () =>
+        compact.Children.Add(FloatingButton("Запись", Icons.CircleDot, () =>
         {
             if (!_isActive) { _start(); }
         }, primary: true, margin: new Thickness(0, 0, 5, 0)));
-        compact.Children.Add(FloatingButton("■  Стоп", _stop, margin: new Thickness(0, 0, 5, 0)));
-        _expandButton = FloatingButton("Текст  ▾", () => SetExpanded(!_expanded));
+        compact.Children.Add(FloatingButton("Стоп", Icons.Square, _stop, margin: new Thickness(0, 0, 5, 0)));
+        _expandButton = FloatingButton("Текст", Icons.ChevronDown, () => SetExpanded(!_expanded), keep: (label, icon) => { _expandLabel = label; _expandIcon = icon; });
         compact.Children.Add(_expandButton);
         root.Children.Add(compact);
 
         var expanded = new UniformGrid { Columns = 2 };
-        _pauseButton = FloatingButton(PauseText(false, false), _toggle, margin: new Thickness(0, 0, 5, 0));
+        _pauseButton = FloatingButton(PauseText(false, false), Icons.Pause, _toggle, margin: new Thickness(0, 0, 5, 0), keep: (label, icon) => { _pauseLabel = label; _pauseIcon = icon; });
         expanded.Children.Add(_pauseButton);
-        expanded.Children.Add(FloatingButton("Стоп и копировать", _insert));
+        expanded.Children.Add(FloatingButton("Стоп и копировать", Icons.CheckCheck, _insert));
         root.Children.Add(expanded);
 
         _hint = new TextBlock
@@ -212,10 +216,22 @@ internal sealed class FloatingWindow : Window
             Loc.Apply(this);
             RefreshDynamicTexts();
         };
+        Loaded += (_, _) => AnimateIn();
+    }
+
+    private void AnimateIn()
+    {
+        if (!SystemParameters.ClientAreaAnimation) return;
+        if (Content is FrameworkElement shell)
+        {
+            shell.RenderTransformOrigin = new Point(0.5, 0.5);
+            Motion.FadeSlideIn(shell, 10, 240);
+        }
+        BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180)) { EasingFunction = Motion.EaseOut });
     }
 
     private static string PauseText(bool isActive, bool isPaused) =>
-        isActive && isPaused ? Loc.T("▶  Продолжить") : Loc.T("Ⅱ  Пауза");
+        isActive && isPaused ? Loc.T("Продолжить") : Loc.T("Пауза");
 
     private static bool IsInsideButton(object source)
     {
@@ -231,16 +247,23 @@ internal sealed class FloatingWindow : Window
     private void SetExpanded(bool expanded)
     {
         _expanded = expanded;
-        _previewHost.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
-        _hint.Visibility = expanded ? Visibility.Collapsed : Visibility.Visible;
+        Motion.Reveal(_previewHost, expanded, 10, 220);
+        Motion.Reveal(_hint, !expanded, 8, 180);
         RefreshDynamicTexts();
     }
 
-    private static Button FloatingButton(string text, Action action, bool primary = false, Thickness? margin = null)
+    private static Button FloatingButton(string text, Geometry geometry, Action action, bool primary = false, Thickness? margin = null, Action<TextBlock, Icon>? keep = null)
     {
+        var label = new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center };
+        var icon = new Icon { Geometry = geometry, Width = 13, Height = 13, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center, StrokeThickness = 1.9 };
+        var content = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+        content.Children.Add(icon);
+        content.Children.Add(label);
+        keep?.Invoke(label, icon);
+
         var button = new Button
         {
-            Content = text,
+            Content = content,
             Style = (Style)Application.Current.FindResource(primary ? "SmallPrimaryButton" : "CompactButton"),
             Margin = margin ?? new Thickness(0),
             Padding = new Thickness(6, 4, 6, 4),
@@ -261,34 +284,45 @@ internal sealed class FloatingWindow : Window
 
     private void RefreshDynamicTexts()
     {
-        if (_expandButton is not null) _expandButton.Content = _expanded ? Loc.T("Текст  ▴") : Loc.T("Текст  ▾");
+        if (_expandButton is not null)
+        {
+            if (_expandLabel is not null) _expandLabel.Text = Loc.T("Текст");
+            if (_expandIcon is not null) _expandIcon.Geometry = _expanded ? Icons.ChevronUp : Icons.ChevronDown;
+            AutomationProperties.SetName(_expandButton, Loc.T("Текст"));
+        }
         if (_pauseButton is not null)
         {
             var text = PauseText(_lastRecording, _lastPaused);
-            _pauseButton.Content = text;
+            if (_pauseLabel is not null) _pauseLabel.Text = text;
+            if (_pauseIcon is not null) _pauseIcon.Geometry = _lastRecording && _lastPaused ? Icons.Play : Icons.Pause;
             AutomationProperties.SetName(_pauseButton, text);
         }
         if (_lastTranscribing)
         {
-            _status.Text = Loc.T("…  Распознавание речи");
-            _status.SetResourceReference(TextBlock.ForegroundProperty, "MutedInk");
+            SetStatus("Распознавание речи", Icons.Loader, "MutedInk");
         }
         else if (_lastRecording)
         {
-            _status.Text = _lastPaused ? Loc.T("Ⅱ  Пауза") : Loc.T("●  Идёт запись");
-            _status.SetResourceReference(TextBlock.ForegroundProperty, _lastPaused ? "Warning" : "Accent");
+            if (_lastPaused) SetStatus("Пауза", Icons.Pause, "Warning");
+            else SetStatus("Идёт запись", Icons.CircleDot, "Accent");
         }
         else if (_lastNotice is not null)
         {
-            var notice = Loc.T(_lastNotice);
-            _status.Text = notice;
-            _status.SetResourceReference(TextBlock.ForegroundProperty, notice.StartsWith("✓", StringComparison.Ordinal) ? "Accent" : "Ink");
+            var copied = _lastNotice == "Текст скопирован";
+            SetStatus(_lastNotice, copied ? Icons.Check : Icons.Info, copied ? "Accent" : "Ink");
         }
         else
         {
-            _status.Text = Loc.T("○  Готово к записи");
-            _status.SetResourceReference(TextBlock.ForegroundProperty, "MutedInk");
+            SetStatus("Готово к записи", Icons.Circle, "MutedInk");
         }
+    }
+
+    private void SetStatus(string text, Geometry icon, string brushKey)
+    {
+        _status.Text = Loc.T(text);
+        _statusIcon.Geometry = icon;
+        _status.SetResourceReference(TextBlock.ForegroundProperty, brushKey);
+        _statusIcon.SetResourceReference(VoiceDeskStudio.Icon.ForegroundProperty, brushKey);
     }
 
     public void ApplyLanguage()

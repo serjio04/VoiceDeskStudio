@@ -3,7 +3,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Effects;
+using System.Windows.Media.Animation;
 using Button = System.Windows.Controls.Button;
 using TextBlock = System.Windows.Controls.TextBlock;
 
@@ -27,17 +27,29 @@ internal static class ThemedWindowChrome
         window.FontFamily = (FontFamily)Application.Current.FindResource("UiFont");
         window.SetResourceReference(Control.ForegroundProperty, "Ink");
 
-        var shell = new Border { CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(1), Margin = new Thickness(16) };
-        shell.SetResourceReference(Border.BackgroundProperty, "Surface");
-        shell.SetResourceReference(Border.BorderBrushProperty, "Border");
-        shell.Effect = new DropShadowEffect { BlurRadius = 26, ShadowDepth = 5, Opacity = 0.24, Color = Colors.Black, Direction = 270 };
+        var shell = new GlassBorder
+        {
+            Variant = GlassVariant.Chrome,
+            CornerRadius = new CornerRadius(22),
+            BorderThickness = new Thickness(1),
+            Margin = new Thickness(18),
+            RenderTransformOrigin = new Point(0.5, 0.5)
+        };
+
+        // Glass sheet entrance: one ease, short settle, no overshoot.
+        if (SystemParameters.ClientAreaAnimation)
+        {
+            window.Opacity = 0;
+            window.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180)) { EasingFunction = Motion.EaseOut });
+            Motion.FadeSlideIn(shell, 10, 240);
+        }
 
         var layout = new Grid();
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        var header = new Grid { Background = Brushes.Transparent, Margin = new Thickness(22, 16, 12, 6) };
+        var header = new Grid { Background = Brushes.Transparent, Margin = new Thickness(24, 16, 12, 4) };
         header.MouseLeftButtonDown += (_, args) => { if (args.ButtonState == MouseButtonState.Pressed) window.DragMove(); };
         var headerText = new TextBlock
         {
@@ -46,17 +58,16 @@ internal static class ThemedWindowChrome
             FontWeight = FontWeights.SemiBold,
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 40, 0)
+            Margin = new Thickness(0, 0, 44, 0)
         };
         headerText.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
         header.Children.Add(headerText);
         var close = new Button
         {
-            Content = "\uE8BB",
+            Content = new Icon { Geometry = Icons.X, Width = 14, Height = 14 },
             Style = (Style)Application.Current.FindResource("WindowCloseButton"),
-            Width = 34,
-            Height = 30,
-            FontSize = 9,
+            Width = 32,
+            Height = 28,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
             ToolTip = "Закрыть"
@@ -68,11 +79,11 @@ internal static class ThemedWindowChrome
         Grid.SetRow(header, 0);
         layout.Children.Add(header);
 
-        body = new StackPanel { Margin = new Thickness(22, 8, 22, 4) };
+        body = new StackPanel { Margin = new Thickness(24, 12, 24, 4) };
         Grid.SetRow(body, 1);
         layout.Children.Add(body);
 
-        footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(22, 18, 22, 20) };
+        footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(24, 20, 24, 22) };
         if (!showFooter) footer.Visibility = Visibility.Collapsed;
         Grid.SetRow(footer, 2);
         layout.Children.Add(footer);
@@ -176,9 +187,9 @@ internal static class DialogUi
         var label = new TextBlock
         {
             Text = text,
-            FontSize = 11,
-            FontWeight = FontWeights.SemiBold,
-            Margin = new Thickness(0, 0, 0, 5)
+            FontSize = 12,
+            FontWeight = FontWeights.Medium,
+            Margin = new Thickness(0, 0, 0, 6)
         };
         label.SetResourceReference(TextBlock.ForegroundProperty, "MutedInk");
         return label;
@@ -251,22 +262,23 @@ internal static class Dialogs
 
         var badge = new Border
         {
-            Width = 38,
-            Height = 38,
-            CornerRadius = new CornerRadius(19),
+            Width = 36,
+            Height = 36,
+            CornerRadius = new CornerRadius(18),
             VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(0, 0, 14, 0)
         };
         badge.SetResourceReference(Border.BackgroundProperty, tone == DialogTone.Warning ? "SoftSurface" : "AccentSoft");
-        var glyph = new TextBlock
+        var geometry = tone switch { DialogTone.Info => Icons.Info, DialogTone.Warning => Icons.TriangleAlert, _ => Icons.CircleHelp };
+        var glyph = new Icon
         {
-            Text = tone switch { DialogTone.Info => "i", DialogTone.Warning => "!", _ => "?" },
-            FontSize = 16,
-            FontWeight = FontWeights.SemiBold,
+            Geometry = geometry,
+            Width = 18,
+            Height = 18,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         };
-        glyph.SetResourceReference(TextBlock.ForegroundProperty, tone == DialogTone.Warning ? "Warning" : "Accent");
+        glyph.SetResourceReference(Icon.ForegroundProperty, tone == DialogTone.Warning ? "Warning" : "Accent");
         badge.Child = glyph;
         row.Children.Add(badge);
 

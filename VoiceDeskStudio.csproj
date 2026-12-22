@@ -94,6 +94,12 @@
   <ItemGroup>
     <Resource Include="Assets\voicedesk.png" />
     <Resource Include="Assets\voicedesk.ico" />
+    <Resource Include="Assets\Fonts\Geist-Regular.ttf" />
+    <Resource Include="Assets\Fonts\Geist-Medium.ttf" />
+    <Resource Include="Assets\Fonts\Geist-SemiBold.ttf" />
+    <Resource Include="Assets\Fonts\GeistMono-Regular.ttf" />
+    <Resource Include="Assets\Fonts\GeistMono-Medium.ttf" />
+    <Resource Include="Assets\Fonts\GeistMono-SemiBold.ttf" />
   </ItemGroup>
 
 </Project>

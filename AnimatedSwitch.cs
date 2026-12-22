@@ -45,7 +45,7 @@ public sealed class AnimatedSwitch : CheckBox
 
     protected override void OnPreviewMouseLeftButtonDown(MouseButtonEventArgs e)
     {
-        AnimateScale(0.88);
+        AnimateScale(0.9);
         base.OnPreviewMouseLeftButtonDown(e);
     }
 
@@ -64,15 +64,15 @@ public sealed class AnimatedSwitch : CheckBox
     private void UpdatePosition(bool animate)
     {
         var on = IsChecked == true;
-        Move(_shift, TranslateTransform.XProperty, on ? 20 : 0, animate, 440);
-        Move(_track, OpacityProperty, on ? 1 : 0, animate, 440);
-        Move(_thumb, OpacityProperty, on ? 1 : 0, animate, 440);
+        Move(_shift, TranslateTransform.XProperty, on ? 16 : 0, animate, 220);
+        Move(_track, OpacityProperty, on ? 1 : 0, animate, 220);
+        Move(_thumb, OpacityProperty, on ? 1 : 0, animate, 220);
     }
 
     private void AnimateScale(double value)
     {
-        Move(_scale, ScaleTransform.ScaleXProperty, value, true, 180);
-        Move(_scale, ScaleTransform.ScaleYProperty, value, true, 180);
+        Move(_scale, ScaleTransform.ScaleXProperty, value, true, 140);
+        Move(_scale, ScaleTransform.ScaleYProperty, value, true, 140);
     }
 
     private static void Move(DependencyObject? target, DependencyProperty property, double value, bool animate, int milliseconds)
@@ -91,7 +91,7 @@ public sealed class AnimatedSwitch : CheckBox
             From = current,
             To = value,
             Duration = TimeSpan.FromMilliseconds(milliseconds),
-            EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut },
+            EasingFunction = Motion.EaseOut,
             FillBehavior = FillBehavior.Stop
         };
         target.SetValue(property, value);
