@@ -22,9 +22,12 @@ public sealed record SpeechRecognitionOutcome(string Text, IReadOnlyList<Transcr
 public sealed class SpeechRecognitionService : IDisposable
 {
     private const int SampleRate = 16000;
-    // Process audio in 30-second chunks to handle long recordings without memory issues
     private const int ChunkSeconds = 30;
     private const int ChunkSamples = SampleRate * ChunkSeconds;
+    private const int BoundarySearchSamples = 5 * SampleRate;
+    private const int QuietWindowSamples = SampleRate / 5;
+    private const int BoundaryStepSamples = SampleRate / 20;
+    private const float QuietPeak = 0.008f;
     // Required files for sherpa-onnx transducer models (Vosk-style)
     private static readonly string[] ModelFiles = ["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"];
 
@@ -207,9 +210,8 @@ public sealed class SpeechRecognitionService : IDisposable
     }
 
     /// <summary>
-    /// Transcribes a WAV file. For long recordings, audio is processed in 30-second chunks
-    /// to avoid memory issues and sherpa-onnx length limits. Each chunk produces its own segment
-    /// with accurate start/end timestamps.
+    /// Transcribes a WAV file in bounded chunks, preferring a pause before each split.
+    /// Segment timestamps refer to the audio ranges passed to the recognizer.
     /// </summary>
     public SpeechRecognitionOutcome Transcribe(string wavPath, CancellationToken cancellationToken = default,
         IProgress<double>? progress = null)
@@ -235,19 +237,21 @@ public sealed class SpeechRecognitionService : IDisposable
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var recognizer = EnsureRecognizer();
-                var buffer = new float[ChunkSamples];
+                // One sample of lookahead distinguishes a full final chunk from an internal boundary.
+                var buffer = new float[ChunkSamples + 1];
                 var offset = 0L;
+                var buffered = 0;
                 while (true)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    var length = 0;
-                    while (length < buffer.Length)
+                    while (buffered < buffer.Length)
                     {
-                        var read = provider.Read(buffer, length, buffer.Length - length);
+                        var read = provider.Read(buffer, buffered, buffer.Length - buffered);
                         if (read == 0) break;
-                        length += read;
+                        buffered += read;
                     }
-                    if (length == 0) break;
+                    if (buffered == 0) break;
+                    var length = buffered == buffer.Length ? FindChunkBoundary(buffer) : buffered;
                     var start = offset / (double)SampleRate;
                     var end = (offset + length) / (double)SampleRate;
                     try
@@ -268,6 +272,8 @@ public sealed class SpeechRecognitionService : IDisposable
                         failures.Add(new(start, end, exception.Message));
                     }
                     offset += length;
+                    buffered -= length;
+                    if (buffered > 0) Array.Copy(buffer, length, buffer, 0, buffered);
                     progress?.Report(end);
                 }
             }
@@ -292,6 +298,24 @@ public sealed class SpeechRecognitionService : IDisposable
                 { Status = RecognitionStatus.Error, Error = exception.Message + " [" + ModelDirectory + "]" };
         }
     }
+
+    private static int FindChunkBoundary(float[] buffer)
+    {
+        var halfWindow = QuietWindowSamples / 2;
+        for (var split = ChunkSamples - halfWindow; split >= ChunkSamples - BoundarySearchSamples; split -= BoundaryStepSamples)
+        {
+            var quiet = true;
+            for (var index = split - halfWindow; index < split + halfWindow; index++)
+            {
+                if (Math.Abs(buffer[index]) <= QuietPeak) continue;
+                quiet = false;
+                break;
+            }
+            if (quiet) return split;
+        }
+        return ChunkSamples;
+    }
+
     public void Dispose()
     {
         // A decode may still be using the native recognizer when the window closes.

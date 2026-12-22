@@ -377,6 +377,53 @@
         </Style>
 
         <!-- Sidebar navigation button (no hover scaling, soft ink tint only). -->
+        <Style x:Key="SettingsTabs" TargetType="TabControl">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabControl">
+                        <Grid KeyboardNavigation.TabNavigation="Local">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <Border BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1" Margin="0,0,0,16">
+                                <TabPanel IsItemsHost="True" KeyboardNavigation.TabNavigation="Once" />
+                            </Border>
+                            <ContentPresenter x:Name="PART_SelectedContentHost" Grid.Row="1" ContentSource="SelectedContent" />
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="SettingsTab" TargetType="TabItem">
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Foreground" Value="{DynamicResource MutedInk}" />
+            <Setter Property="Padding" Value="14,8" />
+            <Setter Property="Margin" Value="0,0,4,8" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="TabChrome" Background="Transparent" BorderBrush="Transparent" BorderThickness="1"
+                                CornerRadius="8" Padding="{TemplateBinding Padding}" MinHeight="36">
+                            <ContentPresenter x:Name="TabHeader" ContentSource="Header" VerticalAlignment="Center" HorizontalAlignment="Center" RecognizesAccessKey="True" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="TabChrome" Property="Background" Value="{DynamicResource HoverSurface}" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="TabChrome" Property="Background" Value="{DynamicResource AccentSoft}" />
+                                <Setter Property="Foreground" Value="{DynamicResource Ink}" />
+                                <Setter TargetName="TabHeader" Property="TextElement.FontWeight" Value="SemiBold" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="TabChrome" Property="BorderBrush" Value="{DynamicResource Accent}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="NavButton" TargetType="Button">
             <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
             <Setter Property="FontSize" Value="13" />
@@ -397,7 +444,10 @@
                     <ControlTemplate TargetType="Button">
                         <Grid Background="Transparent">
                             <Border x:Name="Chrome" CornerRadius="10" Background="{TemplateBinding Background}" />
+                            <Border x:Name="SelectionFill" CornerRadius="10" Background="{DynamicResource NavIndicatorFill}"
+                                    BorderBrush="{DynamicResource AccentLine}" BorderThickness="1" Opacity="0" IsHitTestVisible="False" />
                             <Border x:Name="Hover" CornerRadius="10" Background="{DynamicResource NavHoverFill}" Opacity="0" IsHitTestVisible="False" />
+                            <Border x:Name="FocusRing" CornerRadius="10" BorderBrush="{DynamicResource Accent}" BorderThickness="1" Opacity="0" IsHitTestVisible="False" />
                             <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" RecognizesAccessKey="True" />
                         </Grid>
                         <ControlTemplate.Triggers>
@@ -405,8 +455,7 @@
                                 <Setter TargetName="Hover" Property="Opacity" Value="1" />
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource Accent}" />
-                                <Setter TargetName="Chrome" Property="BorderThickness" Value="1" />
+                                <Setter TargetName="FocusRing" Property="Opacity" Value="1" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter Property="Opacity" Value="0.45" />

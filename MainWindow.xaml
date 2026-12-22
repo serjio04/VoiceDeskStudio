@@ -24,14 +24,10 @@
         <Grid.RowDefinitions><RowDefinition x:Name="TitleBarRow" Height="46"/><RowDefinition Height="*"/></Grid.RowDefinitions>
         <Grid.ColumnDefinitions><ColumnDefinition x:Name="SidebarColumn" Width="264"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
 
-        <!-- Quiet paper layer: a faint dot grid behind the floating glass. -->
-        <Rectangle Grid.RowSpan="2" Grid.ColumnSpan="2" Fill="{DynamicResource DeskPattern}" IsHitTestVisible="False" />
-
         <!-- Title bar -->
         <Grid x:Name="TitleBar" Grid.Row="0" Grid.ColumnSpan="2" Background="Transparent" MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
             <StackPanel Orientation="Horizontal" Margin="24,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False">
                 <TextBlock Text="VoiceDesk Studio" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" VerticalAlignment="Center" />
-                <TextBlock Text="локальная голосовая студия" FontSize="11" Foreground="{DynamicResource MutedInk}" VerticalAlignment="Center" Margin="12,0,0,0" />
             </StackPanel>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,14,0" shell:WindowChrome.IsHitTestVisibleInChrome="True">
                 <Button x:Name="MinimizeButton" Style="{StaticResource TitleBarButton}" Click="Minimize_Click" ToolTip="Свернуть" AutomationProperties.Name="Свернуть">
@@ -60,15 +56,9 @@
                         </Viewbox>
                         <StackPanel x:Name="SidebarBrandText" VerticalAlignment="Center">
                             <TextBlock Text="VoiceDesk" FontSize="18" FontWeight="SemiBold" FontFamily="{StaticResource DisplayFont}"/>
-                            <TextBlock Text="Studio 1.2" FontSize="11" FontFamily="{StaticResource MonoFont}" Foreground="{DynamicResource MutedInk}" Margin="0,2,0,0"/>
                         </StackPanel>
                     </StackPanel>
-                    <Grid x:Name="NavHost">
-                        <Border x:Name="NavIndicator" Height="40" VerticalAlignment="Top" CornerRadius="10" Opacity="0"
-                                Background="{DynamicResource NavIndicatorFill}" BorderBrush="{DynamicResource AccentLine}" BorderThickness="1" IsHitTestVisible="False">
-                            <Border.RenderTransform><TranslateTransform x:Name="NavIndicatorShift" /></Border.RenderTransform>
-                        </Border>
-                        <StackPanel x:Name="NavStack" Panel.ZIndex="1">
+                        <StackPanel>
                             <Button x:Name="NavHome" Style="{StaticResource NavButton}" Click="Nav_Click" Tag="Главная" AutomationProperties.Name="Главная">
                                 <StackPanel Orientation="Horizontal"><lg:Icon Geometry="{x:Static lg:Icons.House}" Style="{StaticResource NavIcon}"/><TextBlock Text="Главная" VerticalAlignment="Center"/></StackPanel>
                             </Button>
@@ -78,6 +68,7 @@
                             <Button Style="{StaticResource NavButton}" Click="Nav_Click" Tag="Плавающая панель" AutomationProperties.Name="Плавающая панель">
                                 <StackPanel Orientation="Horizontal"><lg:Icon Geometry="{x:Static lg:Icons.PictureInPicture2}" Style="{StaticResource NavIcon}"/><TextBlock Text="Плавающая панель" VerticalAlignment="Center"/></StackPanel>
                             </Button>
+                            <Border Height="1" Background="{DynamicResource Border}" Margin="4,8" IsHitTestVisible="False" />
                             <Button Style="{StaticResource NavButton}" Click="Nav_Click" Tag="История диктовок" AutomationProperties.Name="История диктовок">
                                 <StackPanel Orientation="Horizontal"><lg:Icon Geometry="{x:Static lg:Icons.History}" Style="{StaticResource NavIcon}"/><TextBlock Text="История диктовок" VerticalAlignment="Center"/></StackPanel>
                             </Button>
@@ -91,7 +82,6 @@
                                 <StackPanel Orientation="Horizontal"><lg:Icon Geometry="{x:Static lg:Icons.ChartNoAxesColumn}" Style="{StaticResource NavIcon}"/><TextBlock Text="Статистика" VerticalAlignment="Center"/></StackPanel>
                             </Button>
                         </StackPanel>
-                    </Grid>
                 </StackPanel>
                 <StackPanel x:Name="SidebarFooter" DockPanel.Dock="Bottom">
                     <Border Height="1" Background="{DynamicResource Border}" Margin="4,0,4,10" />
@@ -101,7 +91,6 @@
                     <Button Style="{StaticResource NavButton}" Click="Nav_Click" Tag="О программе" AutomationProperties.Name="О программе">
                         <StackPanel Orientation="Horizontal"><lg:Icon Geometry="{x:Static lg:Icons.Info}" Style="{StaticResource NavIcon}"/><TextBlock Text="О программе" VerticalAlignment="Center"/></StackPanel>
                     </Button>
-                    <TextBlock x:Name="SidebarVersionLabel" Text="1.2 · Windows" Margin="10,10,0,0" FontSize="10" FontFamily="{StaticResource MonoFont}" Foreground="{DynamicResource MutedInk}"/>
                 </StackPanel>
             </DockPanel>
         </lg:GlassBorder>
@@ -112,7 +101,7 @@
             <Grid x:Name="PageHeader" Margin="2,0,0,20">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                 <StackPanel x:Name="PageHeaderText" Grid.Column="0">
-                    <TextBlock x:Name="PageTitle" Text="Добро пожаловать" FontFamily="{StaticResource DisplayFont}" FontSize="30" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="PageTitle" Text="Главная" FontFamily="{StaticResource DisplayFont}" FontSize="28" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
                 <StackPanel x:Name="HeaderActions" Visibility="Collapsed" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
                     <Border x:Name="MicrophonePill" CornerRadius="21" Background="{DynamicResource SoftSurface}" BorderBrush="{DynamicResource Border}" BorderThickness="1" Padding="14,0" Height="42" Margin="0,0,8,0" VerticalAlignment="Center">
@@ -121,12 +110,6 @@
                             <TextBlock x:Name="MicrophoneStatus" Text="Микрофон проверяется" FontSize="12" Foreground="{DynamicResource MutedInk}" VerticalAlignment="Center" MaxWidth="260" TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
                     </Border>
-                    <Button x:Name="NewDictationButton" Click="NewDictation_Click" Style="{StaticResource PrimaryButton}" Height="42" Padding="16,8" Margin="4,0,0,0" ToolTip="Открыть голосовую студию и начать новую диктовку">
-                        <StackPanel Orientation="Horizontal">
-                            <lg:Icon Geometry="{x:Static lg:Icons.Plus}" Width="15" Height="15" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="NewDictationLabel" Text="Новая диктовка" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </Button>
                 </StackPanel>
             </Grid>
             <ContentControl x:Name="PageHost" Grid.Row="1" Focusable="False"/>
